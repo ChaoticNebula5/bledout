@@ -1,26 +1,19 @@
 /// Draws the timeline as lines of terminal text.
 namespace bledout
 
-/// Colors as "red;green;blue".
-struct Palette {
-    back: str,
-    border: str,
-    title: str,
-    text: str,
-    muted: str,
-    awake: str,
-    asleep: str,
-    died: str,
-    off: str,
-}
+/// Styles are the numbers of a terminal color code. Words use the terminal's own colors and nothing
+/// paints a background, so it looks at home on any terminal, dark, light or see-through.
+const PLAIN: str = "0"
+const BOLD: str = "0;1"
+const DIM: str = "0;2"
 
-const BLOOD: Palette = Palette {
-    back: "18;9;12", border: "168;38;58", title: "255;112;120", text: "255;237;232", muted: "203;148;162",
-    awake: "212;136;76", asleep: "184;50;78", died: "255;255;255", off: "124;80;91",
-}
+/// The colors of the bars.
+struct Palette { awake: str, asleep: str, off: str }
 
-/// One line being put together: how many columns it fills so far, and the color in use.
-struct Line { text: str = "", used: u64 = 0, ink: str = "" }
+const BLOOD: Palette = Palette { awake: "0;38;2;212;136;76", asleep: "0;38;2;184;50;78", off: "0;38;2;124;80;91" }
+
+/// One line being put together: how many columns it fills so far, and the style in use.
+struct Line { text: str = "", used: u64 = 0, ink: str = PLAIN }
 
 /// Every character we draw is one column wide.
 fn columns(s: str) -> u64 {
@@ -32,44 +25,23 @@ fn columns(s: str) -> u64 {
 /// How to draw: which colors, if any.
 struct Pen { palette: Palette, color: bool }
 
-fn Pen.put(pen: Pen, mut line: Line, color: str, text: str) {
+fn Pen.put(pen: Pen, mut line: Line, style: str, text: str) {
     if text.is_empty() { return }
-    if pen.color && line.ink != color {
-        line.text.push("\x1b[38;2;${color}m")
-        line.ink = color.clone()
+    if pen.color && line.ink != style {
+        line.text.push("\x1b[${style}m")
+        line.ink = style.clone()
     }
     line.text.push(text)
     line.used += columns(text)
 }
 
 fn Pen.pad(pen: Pen, mut line: Line, to: u64) {
-    if line.used < to { pen.put(mut line, pen.palette.text, std.text.repeat(" ", to - line.used)) }
+    if line.used < to { pen.put(mut line, PLAIN, std.text.repeat(" ", to - line.used)) }
 }
 
-/// A line of the box, `width` columns wide, with `line` inside.
-fn Pen.boxed(pen: Pen, line: Line, width: u64) -> str {
-    let full = Line {}
-    pen.put(mut full, pen.palette.border, "│ ")
-    full.text.push(line.text)
-    full.used += line.used
-    full.ink = line.ink.clone()
-    pen.pad(mut full, width - 1)
-    pen.put(mut full, pen.palette.border, "│")
-    pen.ended(full)
-}
-
-/// The top or bottom of a box, with a title on the top one.
-fn Pen.edge(pen: Pen, title: str, width: u64, left: str, right: str) -> str {
-    let line = Line {}
-    pen.put(mut line, pen.palette.border, "$left─")
-    if !title.is_empty() { pen.put(mut line, pen.palette.title, " $title ") }
-    pen.put(mut line, pen.palette.border, std.text.repeat("─", width - line.used - 1))
-    pen.put(mut line, pen.palette.border, right)
-    pen.ended(line)
-}
-
-fn Pen.ended(pen: Pen, line: Line) -> str {
-    if pen.color { "\x1b[48;2;${pen.palette.back}m${line.text}\x1b[0m" } else { line.text.clone() }
+/// The finished text of a line, leaving the terminal's colors as they were.
+fn Line.ended(line: Line) -> str {
+    if line.ink == PLAIN { line.text.clone() } else { "${line.text}\x1b[0m" }
 }
 
 /// Not a full block, so that rows above each other don't touch.
@@ -81,9 +53,12 @@ const DIED: str = "✖"
 const LABEL: u64 = 10
 const NOTE: u64 = 14
 
+/// The least columns we need, with a day cut into hours.
+const NARROWEST: u64 = LABEL + 2 + 24 + 2 + NOTE
+
 /// How many pieces to cut a day into so it fits: 15, 20, 30 or 60 minutes each.
 fn pieces(width: u64) -> u64 {
-    for n in [96u64, 72, 48] { if width >= n + LABEL + NOTE + 8 { return n } }
+    for n in [96u64, 72, 48] { if width >= NARROWEST - 24 + n { return n } }
     24
 }
 
@@ -91,12 +66,12 @@ fn Pen.cells(pen: Pen, mut line: Line, cells: [Cell]) {
     let p = pen.palette
     for i in 0..cells.len {
         match cells[i] {
-            .Blank => pen.put(mut line, p.text, " "),
+            .Blank => pen.put(mut line, PLAIN, " "),
             .Off => pen.put(mut line, p.off, OFF),
             .Awake => pen.put(mut line, p.awake, AWAKE),
             .Asleep => pen.put(mut line, p.asleep, ASLEEP),
             .Restless => if i % 2 == 0 { pen.put(mut line, p.asleep, ASLEEP) } else { pen.put(mut line, p.awake, AWAKE) },
-            .Died => pen.put(mut line, p.died, DIED),
+            .Died => pen.put(mut line, BOLD, DIED),
         }
     }
 }
@@ -104,36 +79,33 @@ fn Pen.cells(pen: Pen, mut line: Line, cells: [Cell]) {
 fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 fn Pen.day(pen: Pen, d: Day) -> Line needs { std.sys.Clock } {
-    let p = pen.palette
     let line = Line {}
-    pen.put(mut line, p.muted, std.time.format_civil(std.time.DateTime { date: d.date, time: here(d.span.start).time }, "%a %d %b"))
+    pen.put(mut line, DIM, std.time.format_civil(std.time.DateTime { date: d.date, time: here(d.span.start).time }, "%a %d %b"))
     pen.pad(mut line, LABEL + 2)
     pen.cells(mut line, d.cells)
-    pen.put(mut line, p.text, "  ")
-    if d.deaths.len() == 1 {
-        pen.put(mut line, p.died, "$DIED ")
-        pen.put(mut line, p.text, "${std.time.format_civil(here(d.deaths[0].at), "%H:%M")} ${if d.deaths[0].asleep { "asleep" } else { "awake" }}")
-    }
-    if d.deaths.len() > 1 {
-        pen.put(mut line, p.died, "$DIED ")
-        pen.put(mut line, p.text, "${d.deaths.len()} times")
-    }
+    if d.deaths.is_empty() { return line }
+    pen.put(mut line, PLAIN, "  ")
+    pen.put(mut line, BOLD, "$DIED ")
+    pen.put(mut line, PLAIN, if d.deaths.len() > 1 { "${d.deaths.len()} times" } else {
+        "${std.time.format_civil(here(d.deaths[0].at), "%H:%M")} ${if d.deaths[0].asleep { "asleep" } else { "awake" }}"
+    })
     line
 }
 
-/// The hours above the days: 00, 03, 06 and so on.
+/// The hours above the days: 00, 03, 06 and so on. `width` is how many columns a day fills.
 fn Pen.hours(pen: Pen, width: u64) -> Line {
     let line = Line {}
     for hour in 0..8u64 {
         pen.pad(mut line, LABEL + 2 + hour * 3 * width / 24)
-        pen.put(mut line, pen.palette.muted, two(hour * 3))
+        pen.put(mut line, DIM, two(hour * 3))
     }
     line
 }
 
-fn Pen.key(pen: Pen, mut line: Line, color: str, mark: str, name: str) {
-    pen.put(mut line, color, mark)
-    pen.put(mut line, pen.palette.muted, " $name   ")
+fn Pen.key(pen: Pen, mut line: Line, style: str, mark: str, name: str) {
+    if line.used > 0 { pen.put(mut line, PLAIN, "   ") }
+    pen.put(mut line, style, mark)
+    pen.put(mut line, DIM, " $name")
 }
 
 fn Pen.legend(pen: Pen) -> Line {
@@ -142,26 +114,21 @@ fn Pen.legend(pen: Pen) -> Line {
     pen.key(mut line, p.awake, AWAKE, "awake")
     pen.key(mut line, p.asleep, ASLEEP, "asleep")
     pen.key(mut line, p.off, OFF, "off")
-    pen.key(mut line, p.died, DIED, "died")
+    pen.key(mut line, BOLD, DIED, "died")
     line
 }
 
-fn Pen.words(pen: Pen, color: str, text: str) -> Line {
+fn Pen.words(pen: Pen, style: str, text: str) -> Line {
     let line = Line {}
-    pen.put(mut line, color, text)
+    pen.put(mut line, style, text)
     line
 }
 
-/// The whole box: what happened in words, then a row for every day.
-fn Pen.frame(pen: Pen, days: [Day], what: str, why: str, width: u64) -> Vec<str> needs { std.sys.Clock } {
-    let title = if days.len == 21 { "last 3 weeks" } else if days.len == 1 { "today" } else { "last ${days.len} days" }
-    let lines = [pen.edge(title, width, "╭", "╮"), pen.boxed(pen.words(pen.palette.text, what), width)]
-    lines.push(pen.boxed(pen.words(pen.palette.muted, why), width))
-    lines.push(pen.boxed(Line {}, width))
-    lines.push(pen.boxed(pen.hours(pieces(width)), width))
-    for d in days { lines.push(pen.boxed(pen.day(d), width)) }
-    lines.push(pen.boxed(Line {}, width))
-    lines.push(pen.boxed(pen.legend(), width))
-    lines.push(pen.edge("", width, "╰", "╯"))
+/// What happened in words, then a row for every day, each cut into `width` pieces.
+fn Pen.page(pen: Pen, days: [Day], what: str, why: str, width: u64) -> Vec<str> needs { std.sys.Clock } {
+    let lines = [pen.words(BOLD, what).ended(), pen.words(DIM, why).ended(), "", pen.hours(width).ended()]
+    for d in days { lines.push(pen.day(d).ended()) }
+    lines.push("")
+    lines.push(pen.legend().ended())
     lines
 }

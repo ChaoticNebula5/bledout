@@ -88,12 +88,24 @@ test "days when the clocks change" {
     }
 }
 
-test "every line of the box is equally wide" {
+test "every line fits the terminal" {
     provide { Utc } {
         let all = [on(MARCH, MARCH + 300 * HOUR, .Died { asleep: true, battery: true }, []), on(MARCH + 301 * HOUR, MARCH + 400 * HOUR, .Running, [])]
-        for width in [56u64, 80, 104, 128] {
+        for width in [NARROWEST, 80, 104, 128] {
             let days = timeline(all, MARCH + 400 * HOUR, 21, pieces(width))
-            for line in (Pen { palette: BLOOD, color: false }).frame(days, "Your laptop died 100 times.", "The battery ran out 100 times, 100 are unexplained.", width) { assert columns(line) == width }
+            let pen = Pen { palette: BLOOD, color: false }
+            for line in pen.page(days, "Your laptop died 100 times in the last 3 weeks.", "The battery ran out 100 times, 100 are unexplained.", pieces(width)) { assert columns(line) <= width }
+        }
+    }
+}
+
+test "the terminal keeps its own background, and its colors afterwards" {
+    provide { Utc } {
+        let days = timeline([on(MARCH, MARCH + 30 * HOUR, .Died { asleep: false, battery: true }, [])], MARCH + 40 * HOUR, 21, 24)
+        for line in (Pen { palette: BLOOD, color: true }).page(days, "What.", "Why.", 24) {
+            assert !line.contains("[48;") && !line.contains(";48;")
+            let codes = [c.clone() for c in line.split("\x1b[")]
+            assert codes.len() == 1 || codes[codes.len() - 1].starts_with("0m")
         }
     }
 }
