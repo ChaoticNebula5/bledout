@@ -1,0 +1,99 @@
+/// Cutting history into days, and drawing them.
+namespace bledout
+
+const HOUR: i64 = 3_600_000_000
+
+/// 1 March 2026, 00:00 UTC.
+const MARCH: i64 = 1_772_323_200_000_000
+
+layer Utc: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { () }
+}
+
+/// Two hours ahead of UTC in summer, one in winter: clocks jump on 29 March and 25 October 2026.
+layer Berlin: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } {
+        let s = t.ns / 1_000_000_000
+        if s >= 1_774_746_000 && s < 1_792_890_000 { 7200 } else { 3600 }
+    }
+    fn sleep(d: std.time.Duration) { () }
+}
+
+fn on(start: i64, end: i64, how: End, sleeps: Vec<Span>) -> Boot { Boot { id: "", span: Span { start, end }, how, sleeps: sleeps.clone() } }
+
+/// Cells as letters: a for awake, s for asleep, r for restless, x for died, a dot for off.
+fn letters(cells: [Cell]) -> str {
+    let out = ""
+    for c in cells { out.push(match c { .Blank => " ", .Off => ".", .Awake => "a", .Asleep => "s", .Restless => "r", .Died => "x" }) }
+    out
+}
+
+test "a day of everything" {
+    provide { Utc } {
+        let all = [
+            on(MARCH + 2 * HOUR, MARCH + 8 * HOUR, .Off, [Span { start: MARCH + 4 * HOUR, end: MARCH + 6 * HOUR }]),
+            on(MARCH + 10 * HOUR, MARCH + 12 * HOUR + 1, .Died { asleep: false, battery: true }, []),
+            on(MARCH + 14 * HOUR, MARCH + 18 * HOUR, .Running, []),
+        ]
+        let days = timeline(all, MARCH + 18 * HOUR, 21, 24)
+        assert days.len() == 1
+        assert letters(days[0].cells) == "  aassaa..aax.aaaa      "
+        assert days[0].deaths == [Death { at: MARCH + 12 * HOUR + 1, asleep: false, battery: true }]
+    }
+}
+
+test "only as many days as asked for" {
+    provide { Utc } {
+        let all = [on(MARCH, MARCH + 24 * 40 * HOUR, .Running, [Span { start: MARCH + HOUR, end: MARCH + 24 * 40 * HOUR }])]
+        let days = timeline(all, MARCH + 24 * 40 * HOUR - 1, 5, 24)
+        assert days.len() == 5
+        for d in days { assert letters(d.cells) == "ssssssssssssssssssssssss" }
+        assert timeline([], MARCH, 5, 24).is_empty()
+    }
+}
+
+test "waking up over and over" {
+    let sleeps: Vec<Span> = []
+    for i in 0..5i64 { sleeps.push(Span { start: MARCH + i * HOUR, end: MARCH + (i + 1) * HOUR - 1000 }) }
+    // It died in the fifth sleep, so it only woke from four.
+    let dead = on(MARCH - HOUR, MARCH + 5 * HOUR, .Died { asleep: true, battery: false }, sleeps)
+    assert restless(dead) == [Restless { span: Span { start: MARCH + HOUR - 1000, end: MARCH + 4 * HOUR - 1000 }, wakes: 4 }]
+    let alive = on(MARCH - HOUR, MARCH + 9 * HOUR, .Off, sleeps)
+    assert restless(alive)[0].wakes == 5
+    // Three naps in a row are nothing unusual, nor are sleeps with time in between.
+    assert restless(on(MARCH, MARCH + 9 * HOUR, .Off, sleeps.slice(0, 3))).is_empty()
+    let apart = [Span { start: s.start, end: s.end - HOUR / 2 } for s in sleeps]
+    assert restless(on(MARCH, MARCH + 9 * HOUR, .Off, apart)).is_empty()
+    assert restless(on(MARCH, MARCH, .Off, [])).is_empty()
+}
+
+test "days when the clocks change" {
+    provide { Berlin } {
+        // From 28 March, 00:00 to 31 March, 00:00 in Berlin, asleep from 01:00 to 03:00 on the 29th.
+        let start = MARCH + (27 * 24 - 1) * HOUR
+        let all = [on(start, start + 71 * HOUR, .Off, [Span { start: start + 25 * HOUR, end: start + 26 * HOUR }])]
+        let days = timeline(all, start + 71 * HOUR - 1, 21, 24)
+        assert days.len() == 3
+        assert days[1].span.end - days[1].span.start == 23 * HOUR
+        // 02:00 to 03:00 never happened, so the one hour asleep is followed by an empty piece.
+        assert letters(days[1].cells).starts_with("as")
+        assert letters(days[1].cells).ends_with("aaaaaaaaaaaaaaaaaaaaa")
+        assert letters(days[2].cells) == "aaaaaaaaaaaaaaaaaaaaaaaa"
+        assert here(days[2].span.start).time.hour == 0
+    }
+}
+
+test "every line of the box is equally wide" {
+    provide { Utc } {
+        let all = [on(MARCH, MARCH + 300 * HOUR, .Died { asleep: true, battery: true }, []), on(MARCH + 301 * HOUR, MARCH + 400 * HOUR, .Running, [])]
+        for width in [56u64, 80, 104, 128] {
+            let days = timeline(all, MARCH + 400 * HOUR, 21, pieces(width))
+            for line in (Pen { palette: BLOOD, color: false }).frame(days, "Your laptop died 100 times.", "The battery ran out 100 times, 100 are unexplained.", width) { assert columns(line) == width }
+        }
+    }
+}

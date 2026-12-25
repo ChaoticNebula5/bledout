@@ -1,0 +1,108 @@
+/// Cuts the boots into days, and each day into equal pieces to draw.
+namespace bledout
+
+@derive(Copy, Eq, Show)
+enum Cell {
+    /// Before the log begins, or in the future.
+    Blank,
+    Off,
+    Awake,
+    Asleep,
+    /// Asleep, but waking up over and over.
+    Restless,
+    Died,
+}
+
+@derive(Copy, Eq, Show)
+struct Death { at: i64, asleep: bool, battery: bool }
+
+struct Day { date: std.time.Date, span: Span, cells: Vec<Cell>, deaths: Vec<Death> }
+
+/// A stretch in which the computer kept waking up and going straight back to sleep.
+@derive(Copy, Eq, Show)
+struct Restless { span: Span, wakes: u64 }
+
+const MINUTE: i64 = 60_000_000
+const DAY_SECONDS: i64 = 86_400
+
+fn overlap(a: Span, b: Span) -> i64 {
+    std.num.max(0, std.num.min(a.end, b.end) - std.num.max(a.start, b.start))
+}
+
+/// Four or more sleeps with less than a minute between them: from the first waking to the last.
+fn restless(b: Boot) -> Vec<Restless> {
+    let found: Vec<Restless> = []
+    let first: u64 = 0
+    for i in 1..b.sleeps.len() + 1 {
+        if i < b.sleeps.len() && b.sleeps[i].start - b.sleeps[i - 1].end < MINUTE { continue }
+        if i - first >= 4 {
+            // A computer that died asleep never woke from the last one.
+            let died = i == b.sleeps.len() && b.how is .Died { asleep: true, .. }
+            let last = if died { i - 2 } else { i - 1 }
+            found.push(Restless { span: Span { start: b.sleeps[first].end, end: b.sleeps[last].end }, wakes: last - first + 1 })
+        }
+        first = i
+    }
+    found
+}
+
+/// Seconds east of UTC here, at `seconds` since 1970.
+fn offset(seconds: i64) -> i64 needs { std.sys.Clock } {
+    (try std.sys.Clock.zone_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 })).ok() ?? 0
+}
+
+/// The moment, in microseconds since 1970, when clocks here showed `seconds` since 1970.
+fn moment(seconds: i64) -> i64 needs { std.sys.Clock } {
+    let near = seconds - offset(seconds)
+    (seconds - offset(near)) * 1_000_000
+}
+
+/// The date and time shown by clocks here at `micros` since 1970.
+fn here(micros: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    std.time.at_offset(std.time.Timestamp { ns: micros * 1000 }, offset(micros.div_floor(1_000_000)))
+}
+
+/// What the computer did for most of `piece`. Dying outranks everything.
+fn cell(piece: Span, all: [Boot], fits: [Restless], known: Span) -> Cell {
+    if piece.start >= known.end || piece.end <= known.start { return .Blank }
+    let on: i64 = 0
+    let asleep: i64 = 0
+    for b in all {
+        if b.how is .Died { .. } && b.span.end >= piece.start && b.span.end < piece.end { return .Died }
+        on += overlap(piece, b.span)
+        for s in b.sleeps { asleep += overlap(piece, s) }
+    }
+    for f in fits { if overlap(piece, f.span) > 0 { return .Restless } }
+    let awake = on - asleep
+    let off = overlap(piece, known) - on
+    if awake >= asleep && awake > off { .Awake } else if asleep > off { .Asleep } else { .Off }
+}
+
+/// The last `count` days up to `now`, oldest first, each cut into `width` pieces.
+fn timeline(all: [Boot], now: i64, count: u64, width: u64) -> Vec<Day> needs { std.sys.Clock } {
+    let days: Vec<Day> = []
+    if all.len == 0 { return days }
+    let known = Span { start: all[0].span.start, end: now }
+    let today = std.time.days_from_civil(here(now).date)
+    let first = std.num.max(today - count.to_i64() + 1, std.time.days_from_civil(here(known.start).date))
+    for n in first..today + 1 {
+        let midnight = n * DAY_SECONDS
+        let span = Span { start: moment(midnight), end: moment(midnight + DAY_SECONDS) }
+        let near: Vec<Boot> = [b.clone() for b in all if b.span.end >= span.start && b.span.start < span.end]
+        let fits: Vec<Restless> = []
+        let deaths: Vec<Death> = []
+        for b in near {
+            for f in restless(b) { fits.push(f) }
+            if b.how is .Died { asleep, battery } { if b.span.end >= span.start && b.span.end < span.end { deaths.push(Death { at: b.span.end, asleep, battery }) } }
+        }
+        let cells: Vec<Cell> = []
+        let edge = span.start
+        for i in 1..width + 1 {
+            let next = moment(midnight + DAY_SECONDS * i.to_i64() / width.to_i64())
+            cells.push(cell(Span { start: edge, end: next }, near, fits, known))
+            edge = next
+        }
+        days.push(Day { date: std.time.civil_from_days(n), span, cells, deaths })
+    }
+    days
+}

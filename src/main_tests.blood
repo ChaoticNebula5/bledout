@@ -13,9 +13,9 @@ fn ended(how: End) -> Boot { Boot { id: "", span: Span { start: 0, end: 0 }, how
 test "deaths in words" {
     let empty: End = .Died { asleep: true, battery: true }
     let unknown: End = .Died { asleep: false, battery: false }
-    assert deaths([ended(.Off), ended(.Running)]) == "Your laptop never died."
-    assert deaths([ended(empty)]) == "Your laptop died once. The battery ran out."
-    assert deaths([ended(empty), ended(empty)]) == "Your laptop died 2 times. The battery ran out each time."
-    assert deaths([ended(unknown), ended(.Off)]) == "Your laptop died once. The cause is unknown."
-    assert deaths([ended(empty), ended(unknown), ended(empty)]) == "Your laptop died 3 times. The battery ran out 2 times, and once the cause is unknown."
+    assert deaths([ended(.Off), ended(.Running)]).0 == "Your laptop didn't die."
+    assert deaths([ended(empty)]) == ("Your laptop died once.", "The battery ran out.")
+    assert deaths([ended(empty), ended(empty)]) == ("Your laptop died 2 times.", "The battery ran out each time.")
+    assert deaths([ended(unknown), ended(.Off)]) == ("Your laptop died once.", "The cause is unknown.")
+    assert deaths([ended(empty), ended(unknown), ended(empty)]) == ("Your laptop died 3 times.", "The battery ran out 2 times, 1 is unexplained.")
 }

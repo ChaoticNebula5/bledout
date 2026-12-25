@@ -19,31 +19,55 @@ fn command(args: [str]) -> Option<Command> {
 
 fn times(n: u64) -> str { if n == 1 { "once" } else { "$n times" } }
 
-/// "Your laptop died 8 times. 5 times the battery ran out, 3 times the cause is unknown."
-fn deaths(all: [Boot]) -> str {
+/// How often it died, and why: "Your laptop died 3 times." and "The battery ran out 2 times,
+/// 1 is unexplained."
+fn deaths(all: [Boot]) -> (str, str) {
     let battery: u64 = 0
     let unknown: u64 = 0
     for b in all { if b.how is .Died { battery: empty, .. } { if empty { battery += 1 } else { unknown += 1 } } }
-    let total = "Your laptop died ${times(battery + unknown)}."
-    if battery + unknown == 0 { return "Your laptop never died." }
-    if unknown == 0 { return "$total The battery ran out${if battery == 1 { "" } else { " each time" }}." }
-    if battery == 0 { return "$total The cause is unknown." }
-    "$total The battery ran out ${times(battery)}, and ${times(unknown)} the cause is unknown."
+    let total = battery + unknown
+    if total == 0 { return ("Your laptop didn't die.", "Every time, it was shut down properly.") }
+    let why = if unknown == 0 {
+        if total == 1 { "The battery ran out." } else { "The battery ran out each time." }
+    } else if battery == 0 { "The cause is unknown." } else {
+        "The battery ran out ${times(battery)}, $unknown ${if unknown == 1 { "is" } else { "are" }} unexplained."
+    }
+    ("Your laptop died ${times(total)}.", why)
+}
+
+/// The columns of the terminal we print to, or 80 if it's something else.
+fn terminal_width() -> u64 needs { std.sys.Tty } {
+    let fd = std.os.from_raw(1)
+    let size = try std.sys.Tty.winsize(fd)
+    let _ = std.os.into_raw(move fd)
+    if size is .Ok(s) && s.cols >= 56 { s.cols.to_u64() } else { 80 }
+}
+
+fn screen(all: [Boot]) -> str needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+    let width = std.num.min(terminal_width(), 128)
+    let days = timeline(all, std.sys.Clock.wall().ns / 1000, 21, pieces(width))
+    if days.is_empty() { return "" }
+    let shown = [b.clone() for b in all if b.span.end >= days[0].span.start]
+    let pen = Pen { palette: BLOOD, color: std.sys.Stdio.is_tty(1) }
+    let out = ""
+    let (what, why) = deaths(shown)
+    for line in pen.frame(days, what, why, width) { out.push("$line\n") }
+    out
 }
 
 fn usage() -> str {
     "Usage: bledout [--help | --version]\n"
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, Tools } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty, Tools } fails { std.sys.IoError } {
     let .Some(asked) = command(std.os.args()) else {
         std.sys.Stdio.eprintln(usage().trim())
         return 2
     }
     match asked {
         .Show => {
-            let found = try { read_boots()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
-            std.sys.Stdio.write_out("${deaths(found)}\n")?
+            let all = try { read_boots()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
+            std.sys.Stdio.write_out(screen(all))?
         },
         .Help => std.sys.Stdio.write_out(usage())?,
         .Version => std.sys.Stdio.write_out("bledout $VERSION\n")?,
