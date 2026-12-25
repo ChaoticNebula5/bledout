@@ -11,15 +11,18 @@ enum End {
     Running,
     /// Shut down or restarted properly.
     Off,
-    /// The log just stops.
-    Sudden,
+    /// The log just stops. `battery` says it had warned of an empty battery moments before.
+    Died { asleep: bool, battery: bool },
 }
 
 @derive(Eq, Show)
 struct Boot { id: str, span: Span, how: End, sleeps: Vec<Span> }
 
+/// How recent a low battery warning must be to explain a death: 15 minutes, not counting sleep.
+const WARNING: i64 = 15 * 60 * 1_000_000
+
 /// What is known about a boot while reading its entries.
-struct Reading { boot: Boot, up: i64, asleep: bool = false, stopped: bool = false }
+struct Reading { boot: Boot, up: i64, asleep: bool = false, stopped: bool = false, warned: Option<i64> = .None }
 
 /// The clock is often wrong until a boot is under way: hours ahead if the computer also runs
 /// Windows, years behind if its little battery is flat. So a boot's start is counted back from the
@@ -35,6 +38,7 @@ fn Reading.add(mut r: Reading, e: Entry) {
         .LogStop => r.stopped = true,
         .Sleep => { r.boot.sleeps.push(Span { start: e.wall, end: e.wall }); r.asleep = true },
         .Wake => if r.asleep { r.wake(e.wall) },
+        .LowBattery => r.warned = .Some(e.up),
         .Newest => (),
     }
 }
@@ -47,8 +51,10 @@ fn Reading.wake(mut r: Reading, at: i64) {
 
 fn Reading.finish(move r: Reading, current: str) -> Boot {
     let end = r.boot.span.end
-    if r.asleep { r.wake(end) }
-    r.boot.how = if r.boot.id == current { .Running } else if r.stopped { .Off } else { .Sudden }
+    let asleep = r.asleep
+    if asleep { r.wake(end) }
+    let battery = if r.warned is .Some(up) { r.up - up <= WARNING } else { false }
+    r.boot.how = if r.boot.id == current { .Running } else if r.stopped { .Off } else { .Died { asleep, battery } }
     let Reading { boot, .. } = move r
     boot
 }
@@ -86,6 +92,7 @@ fn read_boots() -> Vec<Boot> needs { std.sys.Fs, Tools } fails { NoLog } {
     let current = current_boot() ?? log[log.len() - 1].boot.clone()
     // Nothing marks the end of a boot that ended without warning: ask for its newest entry.
     let open = [b.id.clone() for b in boots(log, current) if b.how != .Off]
+    for e in low_battery()? { if open.contains(e.boot) { log.push(e.clone()) } }
     for id in open { if newest(id)? is .Some(e) { log.push(e.clone()) } }
     boots(log, current)
 }

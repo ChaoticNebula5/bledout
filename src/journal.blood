@@ -8,6 +8,8 @@ enum Kind {
     LogStop,
     Sleep,
     Wake,
+    /// The battery is nearly empty, so the desktop asked for sleep.
+    LowBattery,
     /// The newest entry of a boot, whatever it says.
     Newest,
 }
@@ -85,4 +87,10 @@ fn newest(boot: str) -> Option<Entry> needs { Tools } fails { NoLog } {
     let out = journalctl(["-q", "-b", boot.clone(), "-n", "1"])?
     let found = entries(out.text, .Some(.Newest))
     (try found.pop()).ok()
+}
+
+/// Each time the battery was nearly empty: UPower then asks systemd to put the computer to sleep.
+fn low_battery() -> Vec<Entry> needs { Tools } fails { NoLog } {
+    let out = journalctl(["-q", "_SYSTEMD_UNIT=systemd-logind.service", "-g", "upowerd"])?
+    entries(out.text, .Some(.LowBattery))
 }

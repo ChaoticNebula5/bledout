@@ -15,6 +15,7 @@ layer FakeLog: Tools {
     fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
         let asked = std.text.join(args.to_vec(), " ")
         if asked.ends_with("-b b -n 1") { return Answer { text: line("b", "", 5300, 300) } }
+        if asked.ends_with("-g upowerd") { return Answer { text: "${line("a", "", 2150, 160)}${line("b", "", 5295, 295)}" } }
         if asked.ends_with("-b c -n 1") { return Answer { text: line("c", "", 9500, 500) } }
         Answer { text: std.text.join([
             line("a", START, 1010, 10), line("a", STOP, 1020, 20), line("a", START, 1030, 30),
@@ -50,13 +51,15 @@ test "entries that make no sense are skipped" {
 test "a clean shutdown, a death and the running boot" {
     provide { FakeLog } {
         let log = read_log()?
+        for e in low_battery()? { log.push(e.clone()) }
         for id in ["b", "c"] { if newest(id)? is .Some(e) { log.push(e.clone()) } }
         let all = boots(log, "c")
         assert all.len() == 3
+        // It had warned of an empty battery too, but was shut down in time.
         assert all[0].how == .Off
         assert all[0].span == Span { start: 1000, end: 2200 }
         assert all[0].sleeps == [Span { start: 1100, end: 2100 }]
-        assert all[1].how == .Sudden
+        assert all[1].how == .Died { asleep: true, battery: true }
         assert all[1].span == Span { start: 5000, end: 5300 }
         // It never woke.
         assert all[1].sleeps == [Span { start: 5300, end: 5300 }]
@@ -91,4 +94,27 @@ test "a clock that starts hours ahead" {
         Entry { boot: "a", kind: .LogStop, wall: 108_000_000, up: 8_500_000 },
     ], "")
     assert slept[0].span == Span { start: 0, end: 108_000_000 }
+}
+
+test "only a recent warning explains a death" {
+    let minute: i64 = 60_000_000
+    for (before, battery) in [(14i64, true), (16, false)] {
+        let all = boots([
+            Entry { boot: "a", kind: .LogStart, wall: 0, up: 0 },
+            Entry { boot: "a", kind: .Newest, wall: 100 * minute, up: 100 * minute },
+            Entry { boot: "a", kind: .LowBattery, wall: (100 - before) * minute, up: (100 - before) * minute },
+        ], "")
+        assert all[0].how == .Died { asleep: false, battery }
+        assert all[0].span.end == 100 * minute
+    }
+}
+
+test "a death soon after waking counts as awake" {
+    let all = boots([
+        Entry { boot: "a", kind: .LogStart, wall: 0, up: 0 },
+        Entry { boot: "a", kind: .Sleep, wall: 50, up: 50 },
+        Entry { boot: "a", kind: .Wake, wall: 900, up: 60 },
+        Entry { boot: "a", kind: .Newest, wall: 901, up: 61 },
+    ], "")
+    assert all[0].how == .Died { asleep: false, battery: false }
 }
