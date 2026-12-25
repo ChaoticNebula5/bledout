@@ -114,6 +114,10 @@ fn browse(k: Known) needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs,
         if std.sys.Poll.wait(mut poll, mut events, .Some(250_000_000))? > 0 {
             typed.clear()
             if std.sys.Stdio.read_in_max(mut typed, 1024)? == 0 { break }
+            // Over a slow connection an arrow can arrive in pieces, and its first byte is Escape.
+            while typed.view_of()[typed.len() - 1] == 27 && std.sys.Poll.wait(mut poll, mut events, .Some(50_000_000))? > 0 {
+                if std.sys.Stdio.read_in_max(mut typed, 1024)? == 0 { break }
+            }
             let quit = false
             for key in keys(typed.view_of()) {
                 match key {
