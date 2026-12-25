@@ -56,9 +56,9 @@ const NOTE: u64 = 14
 /// The least columns we need, with a day cut into hours.
 const NARROWEST: u64 = LABEL + 2 + 24 + 2 + NOTE
 
-/// How many pieces to cut a day into so it fits: 15, 20, 30 or 60 minutes each.
+/// How many pieces to cut a day into so it fits: 10, 15, 20, 30 or 60 minutes each.
 fn pieces(width: u64) -> u64 {
-    for n in [96u64, 72, 48] { if width >= NARROWEST - 24 + n { return n } }
+    for n in [144u64, 96, 72, 48] { if width >= NARROWEST - 24 + n { return n } }
     24
 }
 
