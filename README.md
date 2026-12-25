@@ -10,16 +10,39 @@ There's nothing to set up and nothing runs in the background. It works the first
 
 ## Install
 
-This works on any distro with systemd: Fedora, Ubuntu, Debian, Arch, openSUSE and others.
+Copy the line for your distro.
+
+**Fedora**
 
 ```sh
-mkdir -p ~/.local/bin
-curl -fL -o ~/.local/bin/bledout "https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m)"
-chmod +x ~/.local/bin/bledout
-bledout
+sudo dnf install https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m).rpm
 ```
 
-It's a single file under 1 MB that needs no other packages. If your shell can't find it, log out and back in, or add `~/.local/bin` to your `PATH`. To uninstall, delete the file. To only look around, run `bledout --demo`, which shows made-up history.
+**Ubuntu, Debian, Mint, Pop!_OS**
+
+```sh
+wget -O /tmp/bledout.deb https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m).deb && sudo apt install /tmp/bledout.deb
+```
+
+**Arch, Manjaro, EndeavourOS**
+
+```sh
+curl -fLo /tmp/bledout.pkg.tar.zst https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m).pkg.tar.zst && sudo pacman -U /tmp/bledout.pkg.tar.zst
+```
+
+**openSUSE**
+
+```sh
+sudo zypper install --allow-unsigned-rpm https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m).rpm
+```
+
+**Any other distro with systemd**
+
+```sh
+sudo curl -fLo /usr/local/bin/bledout https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m) && sudo chmod +x /usr/local/bin/bledout
+```
+
+Then run `bledout`, or `bledout --demo` to look around with made-up history. To update, run the same line again. To uninstall, remove `bledout` with your package manager, or delete `/usr/local/bin/bledout`.
 
 If bledout says that you aren't allowed to read the system log, run the command it prints, then log out and back in.
 
@@ -39,14 +62,14 @@ sudo journalctl --flush
 <details>
 <summary>Build it yourself</summary>
 
-Install [Blood](https://github.com/anomalyco/blood#get-started), then [just](https://just.systems/) and Clang 16 or newer:
+You need git, [just](https://just.systems/) and Clang 16 or newer:
 
 | | |
 | --- | --- |
-| Fedora | `sudo dnf install just clang` |
-| Ubuntu 24.04, Debian 13 or newer | `sudo apt install just clang` |
-| Arch | `sudo pacman -S just clang` |
-| openSUSE | `sudo zypper install just clang` |
+| Fedora | `sudo dnf install git just clang` |
+| Ubuntu 24.04, Debian 13 or newer | `sudo apt install git just clang curl` |
+| Arch | `sudo pacman -S git just clang` |
+| openSUSE | `sudo zypper install git just clang` |
 
 ```sh
 git clone https://github.com/ChaoticNebula5/bledout.git
@@ -54,7 +77,7 @@ cd bledout
 just install
 ```
 
-Blood changes quickly. If it refuses the version that bledout asks for, run `BLOOD_TOOLCHAIN=local just install` to build with yours.
+This puts bledout in `~/.local/bin`. If [Blood](https://github.com/anomalyco/blood) isn't installed, the first build downloads it into the folder `.tools`. If yours is newer and refuses the version that bledout asks for, run `BLOOD_TOOLCHAIN=local just install`.
 
 </details>
 
@@ -74,7 +97,7 @@ bledout --demo    # made-up history, for screenshots
 
 Each row is a day. A tall bar means awake, a half bar asleep, dots mean off, and ✖ is where it died. The wider your terminal, the more detail you get, from an hour per character down to ten minutes. Stripes mean that it kept waking up, like a laptop in a bag that won't stay asleep.
 
-In the battery view, the height of a bar is how full the battery was. The lines on top say what a night asleep costs, meaning 8 hours, and how much it loses an hour. Up to 12% a night counts as normal, because most people report about 1% an hour. From 24% on it's too much, and something probably keeps the laptop from sleeping deeply.
+In the battery view, the height of a bar is how full the battery was. The lines on top say what a night asleep costs, meaning 8 hours, and how much it loses an hour. Up to 12% a night counts as normal, because laptop owners in forums mostly report about 1% an hour. From 24% on it's too much, and something probably keeps the laptop from sleeping deeply.
 
 ![The same days with bars that rise while charging and fall while in use](images/battery.png)
 
@@ -97,7 +120,7 @@ bledout only reads. It never connects to the internet, and the only file it writ
 - **What another system did.** If you also run Windows, that time shows as off. When the battery drained meanwhile, bledout asks: "another system?"
 - **Battery levels from more than about a week ago,** because UPower forgets them. With two batteries in one laptop it doesn't show any.
 
-It has only been used on one laptop so far, with Fedora. The binary was also tried in containers with other distros. If yours shows something odd, please open an issue with the output of `bledout --plain`.
+It has only been used on one laptop so far, with Fedora. The packages were also tried on Ubuntu, Debian, Arch and openSUSE, but only with made-up history. If yours shows something odd, please open an issue with the output of `bledout --plain`.
 
 ## Develop
 
@@ -106,7 +129,7 @@ just check   # typecheck, lint and test
 just run
 ```
 
-Pushing a tag like `v0.1.0` builds the binaries and publishes them as a release.
+Pushing a tag like `v0.1.0` builds the packages and publishes them as a release.
 
 The tests use made-up logs, so they don't need systemd or a battery. `NO_COLOR` is respected, and terminals with fewer colors get the nearest ones.
 
