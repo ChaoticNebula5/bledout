@@ -1,0 +1,9 @@
+namespace bledout
+
+test "arguments" {
+    assert command(["--help"]) == .Some(.Help)
+    assert command(["-V"]) == .Some(.Version)
+    assert command([]) == .None
+    assert command(["--nope"]) == .None
+    assert command(["--help", "--version"]) == .None
+}

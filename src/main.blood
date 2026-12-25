@@ -1,0 +1,33 @@
+/// Shows when your laptop slept, and when it died.
+namespace bledout
+
+const VERSION: str = "0.1.0"
+
+@derive(Copy, Eq, Show)
+enum Command { Help, Version }
+
+/// What the arguments ask for, or `.None` if they make no sense.
+fn command(args: [str]) -> Option<Command> {
+    if args.len != 1 { return .None }
+    match args[0] {
+        "-h" | "--help" => .Some(.Help),
+        "-V" | "--version" => .Some(.Version),
+        _ => .None,
+    }
+}
+
+fn usage() -> str {
+    "Usage: bledout [--help | --version]\n"
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(asked) = command(std.os.args()) else {
+        std.sys.Stdio.eprintln(usage().trim())
+        return 2
+    }
+    match asked {
+        .Help => std.sys.Stdio.write_out(usage())?,
+        .Version => std.sys.Stdio.write_out("bledout $VERSION\n")?,
+    }
+    0
+}
