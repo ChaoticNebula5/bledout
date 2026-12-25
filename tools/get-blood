@@ -1,0 +1,20 @@
+#!/bin/sh
+# Downloads the version of Blood that bledout is built with into .tools.
+set -eu
+cd "$(dirname "$0")/.."
+
+version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
+case $(uname -m) in
+    x86_64) platform=x86_64 sha256=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a ;;
+    aarch64) platform=arm64 sha256=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e ;;
+    *) echo "There's no Blood for $(uname -m)." >&2; exit 1 ;;
+esac
+
+archive=blood-$version-linux-$platform.tar.gz
+mkdir -p .tools
+echo "Downloading Blood $version"
+curl -fL --retry 3 --progress-bar -o ".tools/$archive" \
+    "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+echo "$sha256  .tools/$archive" | sha256sum -c -
+tar -xzf ".tools/$archive" -C .tools
+rm ".tools/$archive"
