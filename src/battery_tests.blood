@@ -63,8 +63,31 @@ test "what each stretch took from the battery" {
     ]
     // Asleep 6% in 6 hours; awake 40 + 24 + 8 in 5 hours with a reading at both ends.
     assert drain(all, levels) == (.Some(10), .Some(144))
-    assert drained(.Some(10), .Some(144)) == "The battery loses 1.0% an hour asleep and 14% an hour awake."
     assert drain([], []) == (.None, .None)
+}
+
+test "what a night costs" {
+    let (what, why) = drained(.Some(8), .Some(174))
+    assert what == "A night asleep costs about 6% of the battery, which is normal."
+    assert why == "It loses 0.8% an hour asleep and 17% an hour awake. Taller bars mean fuller."
+    assert columns(why) <= 80
+    assert drained(.None, .Some(90)) == ("It loses 9.0% an hour awake.", "Taller bars mean fuller.")
+    assert drained(.None, .None).0 == "How full the battery was."
+    assert night(0) == "A night asleep costs less than 1% of the battery, which is normal."
+    assert night(15).ends_with("about 12% of the battery, which is normal.")
+    assert night(16).ends_with("about 13% of the battery, which is a bit much.")
+    assert night(30).ends_with("about 24% of the battery, which is too much.")
+    assert night(200) == "A night asleep costs all of the battery, which is too much."
+}
+
+test "a short nap says nothing about a night" {
+    for (hours, known) in [(3i64, false), (4, true)] {
+        let end = MARCH + (1 + hours) * HOUR
+        let all = story([on(MARCH, end + HOUR, .Off, [Span { start: MARCH + HOUR, end }])])
+        let levels = [at(0, 90), at(1, 80), at(1 + hours, 78), at(2 + hours, 70)]
+        charge(mut all, levels)
+        assert drain(all, levels).0.is_some() == known
+    }
 }
 
 test "a sleep that empties the battery" {

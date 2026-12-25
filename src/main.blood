@@ -77,10 +77,8 @@ fn look(k: Known, width: u64, battery: bool) -> View needs { std.sys.Clock } {
     charge(mut told, k.levels)
     if battery {
         let (asleep, awake) = drain(told, k.levels)
-        return View {
-            days: charged(days, k.levels), story: told, what: drained(asleep, awake), why: "Taller bars mean a fuller battery."
-            cut, now: k.now, battery
-        }
+        let (what, why) = drained(asleep, awake)
+        return View { days: charged(days, k.levels), story: told, what, why, cut, now: k.now, battery }
     }
     let start = if days.is_empty() { k.now } else { days[0].span.start }
     let alone = k.boots.len() == 1 && k.boots[0].how is .Running && k.boots[0].span.start >= start

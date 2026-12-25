@@ -106,7 +106,8 @@ fn next_level(rest: [Stretch]) -> Option<Level> {
 }
 
 /// How many percent an hour the battery loses asleep and awake, in tenths. Only counts time on
-/// battery, and needs an hour of it.
+/// battery. Awake it needs an hour of it, but asleep four: a level is only read before and after, in
+/// whole percent.
 fn drain(all: [Stretch], levels: [Level]) -> (Option<i64>, Option<i64>) {
     let lost: i64 = 0
     let slept: i64 = 0
@@ -125,7 +126,7 @@ fn drain(all: [Stretch], levels: [Level]) -> (Option<i64>, Option<i64>) {
             last = .Some(l)
         }
     }
-    (hourly(lost, slept), hourly(used, ran))
+    (if slept < 240 * MINUTE { .None } else { hourly(lost, slept) }, hourly(used, ran))
 }
 
 fn hourly(percent: i64, time: i64) -> Option<i64> {
@@ -146,9 +147,22 @@ fn level_at(levels: [Level], at: i64) -> Option<i64> {
 /// "0.7%", or "14%" from ten on.
 fn percent(tenths: i64) -> str { if tenths < 100 { "${tenths / 10}.${tenths % 10}%" } else { "${(tenths + 5) / 10}%" } }
 
-fn drained(asleep: Option<i64>, awake: Option<i64>) -> str {
+/// What 8 hours of sleep cost, at so many tenths of a percent an hour, and whether that's normal.
+/// Most people report about 1% an hour. From 3% on, usually something doesn't sleep properly.
+fn night(tenths: i64) -> str {
+    let lost = (tenths * 8 + 5) / 10
+    let cost = if lost == 0 { "less than 1%" } else if lost < 100 { "about $lost%" } else { "all" }
+    let verdict = if tenths <= 15 { "normal" } else if tenths < 30 { "a bit much" } else { "too much" }
+    "A night asleep costs $cost of the battery, which is $verdict."
+}
+
+/// What the battery loses, in two sentences.
+fn drained(asleep: Option<i64>, awake: Option<i64>) -> (str, str) {
+    let bars = "Taller bars mean fuller."
     let parts: Vec<str> = []
     if asleep is .Some(t) { parts.push("${percent(t)} an hour asleep") }
     if awake is .Some(t) { parts.push("${percent(t)} an hour awake") }
-    if parts.is_empty() { "How full the battery was." } else { "The battery loses ${std.text.join(parts, " and ")}." }
+    if parts.is_empty() { return ("How full the battery was.", bars) }
+    let rate = "It loses ${std.text.join(parts, " and ")}."
+    if asleep is .Some(t) { (night(t), "$rate $bars") } else { (rate, bars) }
 }
