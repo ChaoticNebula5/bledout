@@ -42,14 +42,26 @@ fn know() -> Known needs { std.sys.Clock, std.sys.Fs, Tools } fails { NoLog } {
     Known { boots: all, levels, now }
 }
 
+/// When the log only knows the running boot, it can't tell about any before. Some systems forget
+/// their log at every restart.
+fn begins(only: Boot) -> (str, str) needs { std.sys.Clock } {
+    (std.time.format_civil(here(only.span.start), "The log only begins on %a %d %b at %H:%M."), "That's when your laptop last started, so earlier deaths don't show.")
+}
+
 /// How often it died in that many days, and why: "Your laptop died 3 times in the last 3 weeks."
 /// and "The battery ran out twice, 1 is unexplained."
 fn deaths(all: [Boot], days: u64) -> (str, str) {
     let battery: u64 = 0
     let unknown: u64 = 0
-    for b in all { if b.how is .Died { battery: empty, .. } { if empty { battery += 1 } else { unknown += 1 } } }
+    let off = false
+    for b in all {
+        if b.how is .Off { off = true }
+        if b.how is .Died { battery: empty, .. } { if empty { battery += 1 } else { unknown += 1 } }
+    }
     let total = battery + unknown
-    if total == 0 { return ("Your laptop didn't die ${period(days)}.", "Every time, it was shut down properly.") }
+    if total == 0 {
+        return ("Your laptop didn't die ${period(days)}.", if off { "Every time, it was shut down properly." } else { "It wasn't shut down either." })
+    }
     let why = if unknown == 0 {
         if total == 1 { "The battery ran out." } else { "The battery ran out each time." }
     } else if battery == 0 { "The cause is unknown." } else {
@@ -71,7 +83,8 @@ fn look(k: Known, width: u64, battery: bool) -> View needs { std.sys.Clock } {
         }
     }
     let start = if days.is_empty() { k.now } else { days[0].span.start }
-    let (what, why) = deaths([b.clone() for b in k.boots if b.span.end >= start], days.len())
+    let alone = k.boots.len() == 1 && k.boots[0].how is .Running && k.boots[0].span.start >= start
+    let (what, why) = if alone { begins(k.boots[0]) } else { deaths([b.clone() for b in k.boots if b.span.end >= start], days.len()) }
     View { days, story: told, what, why, cut, now: k.now, battery }
 }
 

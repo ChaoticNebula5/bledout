@@ -14,9 +14,23 @@ fn ended(how: End) -> Boot { Boot { id: "", span: Span { start: 0, end: 0 }, how
 test "deaths in words" {
     let empty: End = .Died { asleep: true, battery: true }
     let unknown: End = .Died { asleep: false, battery: false }
-    assert deaths([ended(.Off), ended(.Running)], 1).0 == "Your laptop didn't die today."
+    assert deaths([ended(.Off), ended(.Running)], 1) == ("Your laptop didn't die today.", "Every time, it was shut down properly.")
+    assert deaths([ended(.Running)], 21) == ("Your laptop didn't die in the last 3 weeks.", "It wasn't shut down either.")
     assert deaths([ended(empty)], 1) == ("Your laptop died once today.", "The battery ran out.")
     assert deaths([ended(empty), ended(empty)], 5) == ("Your laptop died twice in the last 5 days.", "The battery ran out each time.")
     assert deaths([ended(unknown), ended(.Off)], 21) == ("Your laptop died once in the last 3 weeks.", "The cause is unknown.")
     assert deaths([ended(empty), ended(unknown), ended(empty)], 21) == ("Your laptop died 3 times in the last 3 weeks.", "The battery ran out twice, 1 is unexplained.")
+}
+
+test "a log that only knows the running boot" {
+    provide { Utc } {
+        let only = on(MARCH + 9 * HOUR, MARCH + 60 * HOUR, .Running, [])
+        let v = look(Known { boots: [only.clone()], levels: [], now: MARCH + 60 * HOUR }, 80, false)
+        assert v.what == "The log only begins on Sun 01 Mar at 09:00."
+        assert v.why.contains("earlier deaths don't show")
+        // On for longer than we look back, it surely didn't die.
+        let long = look(Known { boots: [only], levels: [], now: MARCH + 30 * 24 * HOUR }, 80, false)
+        assert long.what == "Your laptop didn't die in the last 3 weeks."
+        assert look(Known { boots: week().slice(1, 3), levels: [], now: NOON }, 80, false).what == "Your laptop died once in the last 2 days."
+    }
 }
