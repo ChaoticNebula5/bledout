@@ -67,6 +67,27 @@ test "what each stretch took from the battery" {
     assert drain([], []) == (.None, .None)
 }
 
+test "a sleep that empties the battery" {
+    let start = MARCH + 2 * HOUR
+    let all = story([on(MARCH, MARCH + 9 * HOUR, .Died { asleep: true, battery: true }, [Span { start, end: MARCH + 9 * HOUR }])])
+    let levels = [at(0, 50), at(2, 27)]
+    charge(mut all, levels)
+    assert all[1].words() == "asleep for 7h 0m, battery 27% → 0%"
+    assert drain(all, levels).0 == .None
+    // Waking up over and over, it reads the level each time.
+    let sleeps: Vec<Span> = []
+    for i in 0..6i64 { sleeps.push(Span { start: start + i * HOUR, end: start + (i + 1) * HOUR - 1000 }) }
+    let restless = story([on(MARCH, MARCH + 8 * HOUR, .Died { asleep: true, battery: true }, sleeps)])
+    charge(mut restless, [at(0, 50), at(2, 27), at(3, 25), at(6, 5)])
+    assert [s.words() for s in restless] == [
+        "awake for 2h 0m, battery 50% → 27%",
+        "asleep for 59m, battery 27% → 25%",
+        "kept waking up, 5 times, battery 25% → 5%",
+        "asleep for 59m, battery 5% → 0%",
+        "died in its sleep, the battery ran out",
+    ]
+}
+
 test "the battery empties while it's off" {
     let s = Stretch { span: Span { start: MARCH, end: MARCH + 4 * HOUR }, what: .Off, from: .Some(at(0, 81)), to: .Some(at(4, 47)) }
     assert s.words() == "off for 4h 0m, battery 81% → 47%: maybe on with another system"

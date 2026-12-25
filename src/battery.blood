@@ -77,19 +77,32 @@ fn charge(mut all: Vec<Stretch>, levels: [Level]) {
     // Readings around the moment of waking belong to the time awake.
     let slack: i64 = 10_000_000
     for i in 0..all.len() {
-        if all[i].what != .Awake { continue }
+        if !all[i].what.stirs() { continue }
         let span = Span { start: all[i].span.start - slack, end: all[i].span.end + slack }
         all[i].from = first_in(levels, span)
         all[i].to = last_in(levels, span)
     }
     let known: Option<Level> = .None
     for i in 0..all.len() {
-        if all[i].what is .Awake { known = all[i].to; continue }
-        all[i].from = known
-        for j in i + 1..all.len() { if all[j].what is .Awake { all[i].to = all[j].from; break } }
-        // After another sleep, or with the computer off, the old level says nothing anymore.
-        if all[i].what is .Off | .Asleep | .Restless(_) { known = .None }
+        let last = all[i].to
+        if all[i].from.is_none() && all[i].what != .Awake { all[i].from = known }
+        if last.is_none() && all[i].what != .Awake { all[i].to = next_level(all.slice(i + 1, all.len())) }
+        // After a sleep, or with the computer off, the old level says nothing anymore.
+        if !(all[i].what is .Died { .. }) { known = last }
     }
+}
+
+/// Whether it was awake, if only for moments, so that levels were read.
+fn What.stirs(w: What) -> bool { w is .Awake | .Restless(_) }
+
+/// The first level known in what came next.
+fn next_level(rest: [Stretch]) -> Option<Level> {
+    for s in rest {
+        if s.what.stirs() { return s.from }
+        // It ran out in the meantime. Nobody saw when, so this isn't fit for measuring.
+        if s.what is .Died { battery: true, .. } { return .Some(Level { at: s.span.start, percent: 0, using: false }) }
+    }
+    .None
 }
 
 /// How many percent an hour the battery loses asleep and awake, in tenths. Only counts time on

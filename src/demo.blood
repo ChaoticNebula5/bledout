@@ -63,7 +63,7 @@ fn made_up() -> Known needs { std.sys.Clock } {
                 boots[last].shut[boots[last].shut.len() - 1].end = at
             }
             charge = std.num.clamp(charge + gain(before), 10, 1000)
-            if i + 7 * 48 >= states.len() { levels.push(Level { at, percent: charge / 10, using: before != 'A' }) }
+            levels.push(Level { at, percent: charge / 10, using: before != 'A' })
         }
         if i == states.len() { break }
         let state = states[i]
@@ -73,6 +73,7 @@ fn made_up() -> Known needs { std.sys.Clock } {
             on = false
         } else if !on && gain(state) != 0 {
             boots.push(Boot { id: "", span: Span { start: at, end: at }, how: .Running, sleeps: [] })
+            levels.push(Level { at, percent: charge / 10, using: state != 'A' })
             on = true
         }
         if on && (state == 's' || state == 'r') {
@@ -92,5 +93,6 @@ fn made_up() -> Known needs { std.sys.Clock } {
         }
         before = state
     }
-    Known { boots, levels, now: at }
+    // Like UPower, only remember a week.
+    Known { boots, levels: [l for l in levels if l.at > at - 7 * DAY_SECONDS * 1_000_000], now: at }
 }
