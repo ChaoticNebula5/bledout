@@ -4,26 +4,46 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 env:
   BLOOD_VERSION: 0.0.23
-  BLOOD_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
 
 jobs:
-  linux:
-    name: Check, lint, test and build
-    runs-on: ubuntu-24.04
+  build:
+    name: Check, lint, test and build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            blood: linux-x86_64
+            sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            blood: linux-arm64
+            sha256: d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
+    env:
+      ARCH: ${{ matrix.arch }}
+      BLOOD_PLATFORM: ${{ matrix.blood }}
+      BLOOD_SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install Clang and musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang musl-dev
       - name: Install Blood
         run: |
-          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          archive="blood-$BLOOD_VERSION-$BLOOD_PLATFORM.tar.gz"
           curl -fLsS --retry 3 -o "$RUNNER_TEMP/$archive" \
             "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
           echo "$BLOOD_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
@@ -33,5 +53,34 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test
-      - run: blood build -o bledout
-      - run: ./bledout --version
+      # With musl everything is inside the binary, so it runs on any distro.
+      - run: blood build --target "$ARCH-unknown-linux-musl" -o "bledout-$ARCH"
+      - run: ./bledout-$ARCH --demo --plain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bledout-${{ matrix.arch }}
+          path: bledout-${{ matrix.arch }}
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the binaries
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x bledout-*
+          test "$(./bledout-x86_64 --version)" = "bledout ${GITHUB_REF_NAME#v}"
+          sha256sum bledout-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes bledout-* SHA256SUMS
