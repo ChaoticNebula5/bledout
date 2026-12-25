@@ -1,0 +1,73 @@
+/// The colors of the bars, for terminals with many, few or no colors.
+namespace bledout
+
+struct Theme {
+    name: str,
+    /// Each as red, green and blue.
+    awake: (u64, u64, u64),
+    asleep: (u64, u64, u64),
+    off: (u64, u64, u64),
+    /// Awake and asleep for terminals that only know eight colors.
+    basic: (str, str),
+}
+
+const THEMES: [Theme; 4] = [
+    Theme { name: "blood", awake: (212, 136, 76), asleep: (184, 50, 78), off: (124, 80, 91), basic: ("0;33", "0;31") },
+    Theme { name: "midnight", awake: (210, 142, 5), asleep: (51, 140, 237), off: (88, 107, 140), basic: ("0;33", "0;34") },
+    Theme { name: "forest", awake: (181, 141, 46), asleep: (31, 157, 116), off: (78, 120, 98), basic: ("0;33", "0;32") },
+    Theme { name: "orchid", awake: (213, 111, 164), asleep: (114, 87, 214), off: (118, 92, 140), basic: ("0;35", "0;34") },
+]
+
+/// How many colors the terminal can show.
+@derive(Copy, Eq, Show)
+enum Colors { All, Palette256, Eight, None }
+
+fn colors() -> Colors needs { std.sys.Env } {
+    let term = std.sys.Env.var("TERM") ?? ""
+    if (std.sys.Env.var("NO_COLOR") ?? "") != "" { return .None }
+    let more = std.sys.Env.var("COLORTERM") ?? ""
+    if more == "truecolor" || more == "24bit" || term.ends_with("-direct") { return .All }
+    if term.contains("256color") { .Palette256 } else { .Eight }
+}
+
+/// The nearest of the 216 colors that 256-color terminals share: six steps each of red, green, blue.
+fn nearest(c: (u64, u64, u64)) -> u64 {
+    16 + 36 * step(c.0) + 6 * step(c.1) + step(c.2)
+}
+
+fn step(n: u64) -> u64 { if n < 48 { 0 } else if n < 115 { 1 } else { (n - 35) / 40 } }
+
+fn style(c: (u64, u64, u64), colors: Colors) -> str {
+    if colors is .All { "0;38;2;${c.0};${c.1};${c.2}" } else { "0;38;5;${nearest(c)}" }
+}
+
+fn palette(theme: u64, colors: Colors) -> Palette {
+    let t = THEMES[theme % THEMES.len]
+    match colors {
+        .All | .Palette256 => Palette { awake: style(t.awake, colors), asleep: style(t.asleep, colors), off: style(t.off, colors) },
+        .Eight => Palette { awake: t.basic.0.clone(), asleep: t.basic.1.clone(), off: DIM },
+        .None => Palette { awake: PLAIN, asleep: PLAIN, off: DIM },
+    }
+}
+
+/// Where the chosen theme is kept: its name, in a file of its own.
+fn theme_folder() -> Option<str> needs { std.sys.Env } {
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if config.starts_with("/") { return .Some("$config/bledout") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.starts_with("/") { .Some("$home/.config/bledout") } else { .None }
+}
+
+/// The theme chosen last time, or the first one.
+fn saved_theme() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let .Some(folder) = theme_folder() else { return 0 }
+    let name = std.sys.Fs.read_text("$folder/theme") ?? ""
+    for i in 0..THEMES.len { if THEMES[i].name == name.trim() { return i } }
+    0
+}
+
+fn save_theme(theme: u64) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(folder) = theme_folder() else { return }
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/theme", "${THEMES[theme].name}\n")?
+}

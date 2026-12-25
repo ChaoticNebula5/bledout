@@ -75,10 +75,10 @@ fn terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     if size is .Ok(s) && s.cols > 0 && s.rows > 0 { (s.cols.to_u64(), s.rows.to_u64()) } else { (80, 24) }
 }
 
-fn page(k: Known) -> str needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+fn page(k: Known) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
     let width = terminal_size().0
     let v = look(k, width, false)
-    let pen = Pen { palette: BLOOD, color: std.sys.Stdio.is_tty(1), width }
+    let pen = Pen { palette: palette(saved_theme(), colors()), color: std.sys.Stdio.is_tty(1), width }
     let lines = pen.timeline(v, 0, v.days.len(), .None)
     lines.push(pen.legend(false).ended())
     "${std.text.join(lines, "\n")}\n"

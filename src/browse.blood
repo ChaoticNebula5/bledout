@@ -56,7 +56,7 @@ fn Pen.browser(pen: Pen, v: View, mut p: Place, rows: u64, other: bool) -> Vec<s
     for line in pen.story(v.days[p.chosen], v.story, v.now, room) { lines.push(line.clone()) }
     lines.push("")
     let switch = if v.battery { "b timeline   " } else if other { "b battery   " } else { "" }
-    lines.push(pen.controls(v.battery, "↑↓ day   ${switch}q quit"))
+    lines.push(pen.controls(v.battery, "↑↓ day   ${switch}t theme   q quit"))
     while lines.len() > rows { let _ = lines.pop() ?? "" }
     lines
 }
@@ -85,7 +85,7 @@ fn over(lines: [str]) -> str {
 ///
 /// The cursor waits, hidden, on the first line. When the window changes size a terminal moves text
 /// around, but keeps the cursor on its line, so everything below it is still ours to redraw.
-fn browse(k: Known) needs { std.os.Libc, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+fn browse(k: Known) needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
     let poll = std.sys.Poll.open()?
     defer { std.sys.Poll.close(mut poll) ?? () }
     std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
@@ -94,7 +94,9 @@ fn browse(k: Known) needs { std.os.Libc, std.sys.Clock, std.sys.Poll, std.sys.St
     // If something kills us, the cursor comes back and the picture goes.
     let _ = std.os.term_exit_step_for(1, 1, b"\x1b[?25l", b"\x1b[?25h\x1b[J")
     let (width, rows) = terminal_size()
-    let pen = Pen { palette: BLOOD, color: true, width }
+    let theme = saved_theme()
+    let known = colors()
+    let pen = Pen { palette: palette(theme, known), color: true, width }
     let v = look(k, width, false)
     if v.days.is_empty() { return }
     let place = Place { chosen: worst(v.days) }
@@ -123,6 +125,7 @@ fn browse(k: Known) needs { std.os.Libc, std.sys.Clock, std.sys.Poll, std.sys.St
                         v = look(k, width, !v.battery)
                         place = Place { chosen: v.days.len() - std.num.min(left, v.days.len()) }
                     },
+                    "t" => if known != .None { theme = (theme + 1) % THEMES.len; pen.palette = palette(theme, known) },
                     // Escape, Ctrl-C, Ctrl-D and Enter.
                     "q" | "\x1b" | "\x03" | "\x04" | "\r" => quit = true,
                     _ => (),
@@ -143,4 +146,6 @@ fn browse(k: Known) needs { std.os.Libc, std.sys.Clock, std.sys.Poll, std.sys.St
         before = size
     }
     std.sys.Stdio.write_out("${over(pen.farewell(v, place.chosen))}\r\n\x1b[?2026l")?
+    // Not being able to remember a color is no reason to complain.
+    if theme != saved_theme() { save_theme(theme) ?? () }
 }

@@ -1,0 +1,55 @@
+/// Colors for all kinds of terminals.
+namespace bledout
+
+layer Terminal(term: str, more: str, no: str): std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        match name { "TERM" => .Some(term.clone()), "COLORTERM" => .Some(more.clone()), "NO_COLOR" => .Some(no.clone()), _ => .None }
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(i: u64) -> Option<str> { .None }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+test "how many colors there are" {
+    provide { Terminal("xterm-kitty", "truecolor", "") } { assert colors() == .All }
+    provide { Terminal("xterm-256color", "", "") } { assert colors() == .Palette256 }
+    provide { Terminal("linux", "", "") } { assert colors() == .Eight }
+    provide { Terminal("xterm-256color", "truecolor", "1") } { assert colors() == .None }
+}
+
+test "the nearest shared color" {
+    assert nearest((0, 0, 0)) == 16
+    assert nearest((255, 255, 255)) == 231
+    // 215;135;95
+    assert nearest((212, 136, 76)) == 173
+}
+
+test "every theme works everywhere" {
+    for i in 0..THEMES.len {
+        for c in [Colors.All, .Palette256, .Eight] {
+            let p = palette(i, c)
+            assert p.awake != p.asleep && p.awake.starts_with("0;")
+        }
+    }
+    assert palette(0, .None).awake == PLAIN
+}
+
+test "remembers the theme" {
+    provide { std.sys.MemFs, Home } {
+        assert saved_theme() == 0
+        save_theme(2)?
+        assert std.sys.Fs.read_text("/me/.config/bledout/theme")? == "forest\n"
+        assert saved_theme() == 2
+    }
+}
+
+layer Home: std.sys.Env {
+    fn var(name: str) -> Option<str> { if name == "HOME" { .Some("/me") } else { .None } }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(i: u64) -> Option<str> { .None }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}

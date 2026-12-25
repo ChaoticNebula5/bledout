@@ -65,12 +65,12 @@ test "a busy day keeps its death and its longest stretches" {
         let kept = shorten(all, 3)
         assert [k.span.start for k in kept] == [MARCH + 8 * HOUR, MARCH + 9 * HOUR, MARCH + 12 * HOUR]
         let day = Day { date: std.time.civil_from_days(MARCH / 1_000_000 / DAY_SECONDS), span: Span { start: MARCH, end: MARCH + 24 * HOUR }, cells: [], deaths: [] }
-        let narrow = (Pen { palette: BLOOD, color: false, width: 60 }).story(day, all, NOON, 4)
+        let narrow = (Pen { palette: palette(0, .All), color: false, width: 60 }).story(day, all, NOON, 4)
         assert narrow.len() == 5
         assert narrow[3].contains("never woke up")
         assert narrow[4] == "and 8 shorter ones"
         // Next to each other there's room for all.
-        let wide = std.text.join((Pen { palette: BLOOD, color: false, width: 300 }).story(day, all, NOON, 4), "\n")
+        let wide = std.text.join((Pen { palette: palette(0, .All), color: false, width: 300 }).story(day, all, NOON, 4), "\n")
         assert wide.contains("never woke up") && !wide.contains("shorter")
     }
 }
@@ -92,7 +92,7 @@ test "the picture fits any terminal, and the chosen day is always in sight" {
         for width in [1u64, 30, 52, 80, 104, 128, 171, 172, 300] {
             let v = look(Known { boots: week(), levels: [], now: NOON + 25 * 24 * HOUR }, width, false)
             assert v.days.len() == 21
-            let pen = Pen { palette: BLOOD, color: false, width }
+            let pen = Pen { palette: palette(0, .All), color: false, width }
             for rows in [1u64, 2, 12, 15, 24, 36, 80] {
                 let place = Place { chosen: 20 }
                 for chosen in [20u64, 0, 10, 20, 9] {
@@ -111,7 +111,7 @@ test "the picture fits any terminal, and the chosen day is always in sight" {
 test "the terminal keeps its own background, and its colors afterwards" {
     provide { Utc } {
         let v = look(Known { boots: week(), levels: [], now: NOON }, 80, false)
-        for line in (Pen { palette: BLOOD, color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30, false) {
+        for line in (Pen { palette: palette(0, .All), color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30, false) {
             assert !line.contains("[48;") && !line.contains(";48;")
             let codes = [c.clone() for c in line.split("\x1b[")]
             assert codes.len() == 1 || codes[codes.len() - 1].starts_with("0m")

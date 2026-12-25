@@ -8,10 +8,8 @@ const BOLD: str = "0;1"
 const DIM: str = "0;2"
 const CHOSEN: str = "0;7"
 
-/// The colors of the bars.
+/// The styles of the bars.
 struct Palette { awake: str, asleep: str, off: str }
-
-const BLOOD: Palette = Palette { awake: "0;38;2;212;136;76", asleep: "0;38;2;184;50;78", off: "0;38;2;124;80;91" }
 
 /// One line being put together: how many columns it fills so far, and the style in use.
 struct Line { text: str = "", used: u64 = 0, ink: str = PLAIN }
