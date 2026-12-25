@@ -14,12 +14,12 @@ fn line(boot: str, id: str, wall: i64, up: i64) -> str {
 layer FakeLog: Tools {
     fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
         let asked = std.text.join(args.to_vec(), " ")
-        if asked.ends_with("-b b -n 1") { return Answer { text: line("b", "", 5300, 230) } }
+        if asked.ends_with("-b b -n 1") { return Answer { text: line("b", "", 5300, 300) } }
         if asked.ends_with("-b c -n 1") { return Answer { text: line("c", "", 9500, 500) } }
         Answer { text: std.text.join([
             line("a", START, 1010, 10), line("a", STOP, 1020, 20), line("a", START, 1030, 30),
             line("a", SLEEP, 1100, 100), line("a", WAKE, 2100, 110), line("a", STOP, 2200, 210),
-            line("b", START, 5010, 10), line("b", SLEEP, 5300, 230),
+            line("b", START, 5010, 10), line("b", SLEEP, 5300, 300),
             line("c", START, 9010, 10),
         ], "") }
     }
@@ -74,4 +74,21 @@ test "says why there's no log" {
         let said = try { let _ = read_log()?; "" } catch { NoLog { reason } => reason.clone() }
         assert said.contains("needs systemd")
     }
+}
+
+test "a clock that starts hours ahead" {
+    let hours: i64 = 19_800_000_000
+    let first = Entry { boot: "a", kind: .LogStart, wall: 1_000_000 + hours, up: 1_000_000 }
+    let restarted = Entry { boot: "a", kind: .LogStart, wall: 6_000_000, up: 6_000_000 }
+    // Never slept: its last entry tells.
+    let quick = boots([first.clone(), Entry { boot: "a", kind: .LogStop, wall: 9_000_000, up: 9_000_000 }], "")
+    assert quick[0].span == Span { start: 0, end: 9_000_000 }
+    // Slept for 100 seconds: the entry before that tells.
+    let slept = boots([
+        first, restarted,
+        Entry { boot: "a", kind: .Sleep, wall: 7_000_000, up: 7_000_000 },
+        Entry { boot: "a", kind: .Wake, wall: 107_000_000, up: 7_500_000 },
+        Entry { boot: "a", kind: .LogStop, wall: 108_000_000, up: 8_500_000 },
+    ], "")
+    assert slept[0].span == Span { start: 0, end: 108_000_000 }
 }

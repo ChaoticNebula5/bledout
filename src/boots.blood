@@ -21,8 +21,15 @@ struct Boot { id: str, span: Span, how: End, sleeps: Vec<Span> }
 /// What is known about a boot while reading its entries.
 struct Reading { boot: Boot, up: i64, asleep: bool = false, stopped: bool = false }
 
+/// The clock is often wrong until a boot is under way: hours ahead if the computer also runs
+/// Windows, years behind if its little battery is flat. So a boot's start is counted back from the
+/// newest entry up to its first sleep. `up` stands still during sleep, so later ones won't do.
 fn Reading.add(mut r: Reading, e: Entry) {
-    if e.up >= r.up { r.up = e.up; r.boot.span.end = e.wall }
+    if e.up >= r.up {
+        r.up = e.up
+        r.boot.span.end = e.wall
+        if r.boot.sleeps.is_empty() { r.boot.span.start = e.wall - e.up }
+    }
     match e.kind {
         .LogStart => r.stopped = false,
         .LogStop => r.stopped = true,
