@@ -1,0 +1,88 @@
+/// Reads the few system log entries that say when the computer started, slept, woke and stopped.
+namespace bledout
+
+@derive(Copy, Eq, Show)
+enum Kind {
+    /// The log itself starting and stopping. It also restarts once, early in every boot.
+    LogStart,
+    LogStop,
+    Sleep,
+    Wake,
+    /// The newest entry of a boot, whatever it says.
+    Newest,
+}
+
+/// One entry. Times are in microseconds: `wall` since 1970, `up` since the computer started,
+/// not counting time asleep.
+@derive(Eq, Show)
+struct Entry { boot: str, kind: Kind, wall: i64, up: i64 }
+
+/// The log can't be read, in words for the person who ran this.
+@derive(Eq, Show)
+struct NoLog { reason: str }
+
+/// systemd marks these entries with fixed ids, listed in its `sd-messages.h`.
+const IDS: [(str, Kind); 4] = [
+    ("f77379a8490b408bbe5f6940505a777b", .LogStart),
+    ("d93fb3c9c24d451a97cea615ce59c00b", .LogStop),
+    ("6bbd95ee977941e497c48be27c254128", .Sleep),
+    ("8811e6df2a8e40f58a94cea26f8ebf14", .Wake),
+]
+
+fn kind_of(id: str) -> Option<Kind> {
+    for known in IDS { if known.0 == id { return .Some(known.1) } }
+    .None
+}
+
+fn micros(c: std.json.Cursor, key: str) -> Option<i64> {
+    let digits = (try c.str_or(key, "")).ok()?
+    (try std.num.parse_i64(digits)).ok()
+}
+
+/// Reads one line of `journalctl -o json`. `kind` is for a query that finds only one kind.
+fn entry(line: str, kind: Option<Kind>) -> Option<Entry> {
+    let c = std.json.Cursor.new(line)
+    let boot = (try c.str_or("_BOOT_ID", "")).ok()?
+    let id = (try c.str_or("MESSAGE_ID", "")).ok()?
+    if boot.is_empty() { return .None }
+    .Some(Entry {
+        kind: if kind is .Some(k) { k } else { kind_of(id)? }
+        wall: micros(c, "__REALTIME_TIMESTAMP")?
+        up: micros(c, "__MONOTONIC_TIMESTAMP")?
+        boot
+    })
+}
+
+fn entries(text: str, kind: Option<Kind>) -> Vec<Entry> {
+    let found: Vec<Entry> = []
+    for line in text.lines_views() { if entry(line, kind) is .Some(e) { found.push(e.clone()) } }
+    found
+}
+
+fn journalctl(args: [str]) -> Answer needs { Tools } fails { NoLog } {
+    let all: Vec<str> = ["--no-pager", "-o", "json", "--output-fields=MESSAGE_ID"]
+    for a in args { all.push(a.clone()) }
+    try { Tools.ask("journalctl", all)? } catch {
+        NoTool { .. } => fail NoLog { reason: "bledout needs systemd, and there's no journalctl here." }
+    }
+}
+
+/// Every entry we need, oldest first.
+fn read_log() -> Vec<Entry> needs { Tools } fails { NoLog } {
+    let query: Vec<str> = ["MESSAGE_ID=${known.0}" for known in IDS]
+    let out = journalctl(query)?
+    let found = entries(out.text, .None)
+    if !found.is_empty() { return found }
+    fail NoLog {
+        reason: if out.errors.contains("not seeing messages") {
+            "You aren't allowed to read the system log. Run this, then log out and back in:\n  sudo usermod -aG systemd-journal $$USER"
+        } else { "The system log is empty." }
+    }
+}
+
+/// The newest entry of one boot: the last sign of life if it ended without warning.
+fn newest(boot: str) -> Option<Entry> needs { Tools } fails { NoLog } {
+    let out = journalctl(["-q", "-b", boot.clone(), "-n", "1"])?
+    let found = entries(out.text, .Some(.Newest))
+    (try found.pop()).ok()
+}

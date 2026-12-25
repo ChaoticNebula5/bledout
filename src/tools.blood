@@ -1,0 +1,24 @@
+/// The system programs bledout asks for its facts. Tests put made-up answers in their place.
+namespace bledout
+
+/// What a program printed, normally and as errors.
+struct Answer { text: str, errors: str = "" }
+
+/// The program isn't installed or won't start.
+@derive(Eq, Show)
+struct NoTool { name: str }
+
+service Tools default SystemTools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool };
+}
+
+layer SystemTools: Tools needs { std.sys.Process } {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
+        let cmd = std.sys.command(program)
+        for a in args { cmd.args.push(a.clone()) }
+        let out = try { std.sys.Process.run_status(cmd)? } catch {
+            std.sys.IoError { .. } => fail NoTool { name: program.clone() }
+        }
+        Answer { text: out.stdout.clone(), errors: out.stderr.clone() }
+    }
+}

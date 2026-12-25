@@ -4,11 +4,12 @@ namespace bledout
 const VERSION: str = "0.1.0"
 
 @derive(Copy, Eq, Show)
-enum Command { Help, Version }
+enum Command { Show, Help, Version }
 
 /// What the arguments ask for, or `.None` if they make no sense.
 fn command(args: [str]) -> Option<Command> {
-    if args.len != 1 { return .None }
+    if args.len == 0 { return .Some(.Show) }
+    if args.len > 1 { return .None }
     match args[0] {
         "-h" | "--help" => .Some(.Help),
         "-V" | "--version" => .Some(.Version),
@@ -16,16 +17,30 @@ fn command(args: [str]) -> Option<Command> {
     }
 }
 
+fn summary(all: [Boot]) -> str {
+    let sleeps: u64 = 0
+    let sudden: u64 = 0
+    for b in all {
+        sleeps += b.sleeps.len()
+        if b.how == .Sudden { sudden += 1 }
+    }
+    "Started ${all.len} times, slept $sleeps times, died $sudden times\n"
+}
+
 fn usage() -> str {
     "Usage: bledout [--help | --version]\n"
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, Tools } fails { std.sys.IoError } {
     let .Some(asked) = command(std.os.args()) else {
         std.sys.Stdio.eprintln(usage().trim())
         return 2
     }
     match asked {
+        .Show => {
+            let found = try { read_boots()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
+            std.sys.Stdio.write_out(summary(found))?
+        },
         .Help => std.sys.Stdio.write_out(usage())?,
         .Version => std.sys.Stdio.write_out("bledout $VERSION\n")?,
     }

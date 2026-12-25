@@ -1,0 +1,77 @@
+/// Reading the log and turning it into boots, with made-up entries.
+namespace bledout
+
+const START: str = "f77379a8490b408bbe5f6940505a777b"
+const STOP: str = "d93fb3c9c24d451a97cea615ce59c00b"
+const SLEEP: str = "6bbd95ee977941e497c48be27c254128"
+const WAKE: str = "8811e6df2a8e40f58a94cea26f8ebf14"
+
+fn line(boot: str, id: str, wall: i64, up: i64) -> str {
+    "{\"__REALTIME_TIMESTAMP\":\"$wall\",\"__MONOTONIC_TIMESTAMP\":\"$up\",\"_BOOT_ID\":\"$boot\",\"MESSAGE_ID\":\"$id\"}\n"
+}
+
+/// Boot `a` shuts down, `b` dies asleep, `c` is running.
+layer FakeLog: Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
+        let asked = std.text.join(args.to_vec(), " ")
+        if asked.ends_with("-b b -n 1") { return Answer { text: line("b", "", 5300, 230) } }
+        if asked.ends_with("-b c -n 1") { return Answer { text: line("c", "", 9500, 500) } }
+        Answer { text: std.text.join([
+            line("a", START, 1010, 10), line("a", STOP, 1020, 20), line("a", START, 1030, 30),
+            line("a", SLEEP, 1100, 100), line("a", WAKE, 2100, 110), line("a", STOP, 2200, 210),
+            line("b", START, 5010, 10), line("b", SLEEP, 5300, 230),
+            line("c", START, 9010, 10),
+        ], "") }
+    }
+}
+
+layer NoAccess: Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
+        Answer { text: "", errors: "Hint: You are currently not seeing messages from other users and the system.\n" }
+    }
+}
+
+layer NoSystemd: Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } { fail NoTool { name: program.clone() } }
+}
+
+test "one entry" {
+    let e = entry(line("a", SLEEP, 1798176059265882, 6244551753), .None)
+    assert e == .Some(Entry { boot: "a", kind: .Sleep, wall: 1798176059265882, up: 6244551753 })
+}
+
+test "entries that make no sense are skipped" {
+    for bad in ["", "{", "[]", "{}", "-- No entries --", line("a", "0", 1, 1), line("", SLEEP, 1, 1), "{\"_BOOT_ID\":\"a\",\"MESSAGE_ID\":\"$SLEEP\"}"] {
+        assert entry(bad, .None) == .None
+    }
+    assert entries("nonsense\n${line("a", WAKE, 5, 5)}\n", .None).len() == 1
+}
+
+test "a clean shutdown, a death and the running boot" {
+    provide { FakeLog } {
+        let log = read_log()?
+        for id in ["b", "c"] { if newest(id)? is .Some(e) { log.push(e.clone()) } }
+        let all = boots(log, "c")
+        assert all.len() == 3
+        assert all[0].how == .Off
+        assert all[0].span == Span { start: 1000, end: 2200 }
+        assert all[0].sleeps == [Span { start: 1100, end: 2100 }]
+        assert all[1].how == .Sudden
+        assert all[1].span == Span { start: 5000, end: 5300 }
+        // It never woke.
+        assert all[1].sleeps == [Span { start: 5300, end: 5300 }]
+        assert all[2].how == .Running
+        assert all[2].span.end == 9500
+    }
+}
+
+test "says why there's no log" {
+    provide { NoAccess } {
+        let said = try { let _ = read_log()?; "" } catch { NoLog { reason } => reason.clone() }
+        assert said.contains("systemd-journal")
+    }
+    provide { NoSystemd } {
+        let said = try { let _ = read_log()?; "" } catch { NoLog { reason } => reason.clone() }
+        assert said.contains("needs systemd")
+    }
+}
