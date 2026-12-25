@@ -1,0 +1,29 @@
+# The packages for apt, dnf, zypper and pacman. tools/package fills in the variables.
+name: bledout
+arch: ${GOARCH}
+version: ${VERSION}
+section: utils
+maintainer: ChaoticNebula5 <ChaoticNebula5@users.noreply.github.com>
+description: Shows when your laptop was awake, asleep or off, and when it died
+homepage: https://github.com/ChaoticNebula5/bledout
+license: MIT
+depends:
+  - systemd
+recommends:
+  # Knows the battery levels.
+  - upower
+contents:
+  - src: ${DIST}/bledout-${ARCH}
+    dst: /usr/bin/bledout
+    expand: true
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/licenses/bledout/LICENSE
+    packager: rpm
+  - src: LICENSE
+    dst: /usr/share/licenses/bledout/LICENSE
+    packager: archlinux
+  - src: LICENSE
+    dst: /usr/share/doc/bledout/copyright
+    packager: deb

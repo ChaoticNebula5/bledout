@@ -1,0 +1,15 @@
+#!/bin/sh
+# Turns the binaries bledout-x86_64 and bledout-aarch64 in the folder $1 into packages for apt, dnf,
+# zypper and pacman, next to them. Needs nfpm: https://nfpm.goreleaser.com
+set -eu
+export DIST="$1"
+
+VERSION=$("$DIST/bledout-$(uname -m)" --version)
+export VERSION="${VERSION#bledout }"
+for ARCH in x86_64 aarch64; do
+    export ARCH
+    case $ARCH in x86_64) export GOARCH=amd64 ;; aarch64) export GOARCH=arm64 ;; esac
+    nfpm package -p deb -t "$DIST/bledout-$ARCH.deb"
+    nfpm package -p rpm -t "$DIST/bledout-$ARCH.rpm"
+    nfpm package -p archlinux -t "$DIST/bledout-$ARCH.pkg.tar.zst"
+done
