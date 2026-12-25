@@ -118,3 +118,20 @@ test "a death soon after waking counts as awake" {
     ], "")
     assert all[0].how == .Died { asleep: false, battery: false }
 }
+
+test "when the lid was shut" {
+    let all = boots([
+        Entry { boot: "a", kind: .LogStart, wall: 0, up: 0 },
+        // Opened without having been shut: it was shut before the log began.
+        Entry { boot: "a", kind: .LidOpen, wall: 10, up: 10 },
+        Entry { boot: "a", kind: .LidShut, wall: 100, up: 100 },
+        Entry { boot: "a", kind: .Sleep, wall: 110, up: 110 },
+        Entry { boot: "a", kind: .Wake, wall: 900, up: 120 },
+        Entry { boot: "a", kind: .LidOpen, wall: 905, up: 125 },
+        Entry { boot: "a", kind: .LidShut, wall: 1000, up: 220 },
+        Entry { boot: "a", kind: .LogStop, wall: 1100, up: 320 },
+    ], "")
+    assert all[0].shut == [Span { start: 100, end: 905 }, Span { start: 1000, end: 1100 }]
+    assert shut_during(all[0], all[0].sleeps[0])
+    assert !shut_during(all[0], Span { start: 905, end: 1050 })
+}

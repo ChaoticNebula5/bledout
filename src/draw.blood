@@ -6,6 +6,7 @@ namespace bledout
 const PLAIN: str = "0"
 const BOLD: str = "0;1"
 const DIM: str = "0;2"
+const CHOSEN: str = "0;7"
 
 /// The colors of the bars.
 struct Palette { awake: str, asleep: str, off: str }
@@ -22,8 +23,18 @@ fn columns(s: str) -> u64 {
     n
 }
 
-/// How to draw: which colors, if any.
-struct Pen { palette: Palette, color: bool }
+/// The first `n` characters.
+fn clip(s: str, n: u64) -> str {
+    let at: u64 = 0
+    for _ in 0..n {
+        if at >= s.len() { break }
+        at += std.text.decode_char(s, at).len
+    }
+    s[0..at].clone()
+}
+
+/// How to draw: which colors, if any, and in how many columns.
+struct Pen { palette: Palette, color: bool, width: u64 }
 
 fn Pen.put(pen: Pen, mut line: Line, style: str, text: str) {
     if text.is_empty() { return }
@@ -31,8 +42,9 @@ fn Pen.put(pen: Pen, mut line: Line, style: str, text: str) {
         line.text.push("\x1b[${style}m")
         line.ink = style.clone()
     }
-    line.text.push(text)
-    line.used += columns(text)
+    let fits = clip(text, pen.width - std.num.min(line.used, pen.width))
+    line.text.push(fits)
+    line.used += columns(fits)
 }
 
 fn Pen.pad(pen: Pen, mut line: Line, to: u64) {
@@ -53,12 +65,9 @@ const DIED: str = "✖"
 const LABEL: u64 = 10
 const NOTE: u64 = 14
 
-/// The least columns we need, with a day cut into hours.
-const NARROWEST: u64 = LABEL + 2 + 24 + 2 + NOTE
-
 /// How many pieces to cut a day into so it fits: 10, 15, 20, 30 or 60 minutes each.
 fn pieces(width: u64) -> u64 {
-    for n in [144u64, 96, 72, 48] { if width >= NARROWEST - 24 + n { return n } }
+    for n in [144u64, 96, 72, 48] { if width >= LABEL + 2 + n + 2 + NOTE { return n } }
     24
 }
 
@@ -78,9 +87,13 @@ fn Pen.cells(pen: Pen, mut line: Line, cells: [Cell]) {
 
 fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
-fn Pen.day(pen: Pen, d: Day) -> Line needs { std.sys.Clock } {
+fn Day.name(d: Day) -> str needs { std.sys.Clock } {
+    std.time.format_civil(std.time.DateTime { date: d.date, time: here(d.span.start).time }, "%a %d %b")
+}
+
+fn Pen.day(pen: Pen, d: Day, chosen: bool) -> Line needs { std.sys.Clock } {
     let line = Line {}
-    pen.put(mut line, DIM, std.time.format_civil(std.time.DateTime { date: d.date, time: here(d.span.start).time }, "%a %d %b"))
+    pen.put(mut line, if chosen { CHOSEN } else { DIM }, d.name())
     pen.pad(mut line, LABEL + 2)
     pen.cells(mut line, d.cells)
     if d.deaths.is_empty() { return line }
@@ -92,9 +105,11 @@ fn Pen.day(pen: Pen, d: Day) -> Line needs { std.sys.Clock } {
     line
 }
 
-/// The hours above the days: 00, 03, 06 and so on. `width` is how many columns a day fills.
-fn Pen.hours(pen: Pen, width: u64) -> Line {
+/// The hours above the days: 00, 03, 06 and so on. `width` is how many columns a day fills, and
+/// `above` how many days there are above the first one shown.
+fn Pen.hours(pen: Pen, width: u64, above: u64) -> Line {
     let line = Line {}
+    if above > 0 { pen.put(mut line, DIM, "↑ $above more") }
     for hour in 0..8u64 {
         pen.pad(mut line, LABEL + 2 + hour * 3 * width / 24)
         pen.put(mut line, DIM, two(hour * 3))
@@ -124,11 +139,55 @@ fn Pen.words(pen: Pen, style: str, text: str) -> Line {
     line
 }
 
-/// What happened in words, then a row for every day, each cut into `width` pieces.
-fn Pen.page(pen: Pen, days: [Day], what: str, why: str, width: u64) -> Vec<str> needs { std.sys.Clock } {
-    let lines = [pen.words(BOLD, what).ended(), pen.words(DIM, why).ended(), "", pen.hours(width).ended()]
-    for d in days { lines.push(pen.day(d).ended()) }
-    lines.push("")
-    lines.push(pen.legend().ended())
+/// One line of a day's story: "▄ 23:06 → 23:59  asleep for 53m". The words start at `indent`.
+fn Pen.stretch(pen: Pen, mut line: Line, s: Stretch, when: str, indent: u64) {
+    match s.what {
+        .Off => pen.put(mut line, pen.palette.off, OFF),
+        .Awake => pen.put(mut line, pen.palette.awake, AWAKE),
+        .Asleep | .Restless(_) => pen.put(mut line, pen.palette.asleep, ASLEEP),
+        .Died { .. } => pen.put(mut line, BOLD, DIED),
+    }
+    pen.put(mut line, DIM, " $when")
+    pen.pad(mut line, indent)
+    pen.put(mut line, if s.what is .Died { .. } { BOLD } else { PLAIN }, s.words())
+}
+
+/// What happened on a day, in at most `rows` lines, side by side if they don't fit below each other.
+fn Pen.story(pen: Pen, d: Day, all: [Stretch], now: i64, rows: u64) -> Vec<str> needs { std.sys.Clock } {
+    let lines: Vec<str> = [pen.words(BOLD, d.name()).ended()]
+    let found = d.story(all)
+    if found.is_empty() { lines.push(pen.words(DIM, "The log says nothing about this day.").ended()) }
+    let indent: u64 = 0
+    let wide: u64 = 0
+    for s in found { indent = std.num.max(indent, columns(d.when(s, now)) + 4) }
+    for s in found { wide = std.num.max(wide, indent + columns(s.words()) + 4) }
+    // The last column needs no space after it.
+    let across = if found.len() <= rows { 1 } else { std.num.max((pen.width + 4) / wide, 1) }
+    let room = std.num.max(rows, 1) * across
+    let shown = if found.len() > room { shorten(found, room - 1) } else { found.clone() }
+    let hidden = found.len() - shown.len()
+    let height = std.num.min(shown.len() + std.num.min(hidden, 1), std.num.max(rows, 1))
+    for row in 0..height {
+        let line = Line {}
+        for column in 0..across {
+            let i = column * height + row
+            if i < shown.len() + std.num.min(hidden, 1) { pen.pad(mut line, column * wide) }
+            if i < shown.len() { pen.stretch(mut line, shown[i], d.when(shown[i], now), column * wide + indent) }
+            if i == shown.len() && hidden > 0 { pen.put(mut line, DIM, "and $hidden shorter ${if hidden == 1 { "one" } else { "ones" }}") }
+        }
+        lines.push(line.ended())
+    }
+    lines
+}
+
+/// Everything to draw. `cut` is how many pieces a day is cut into, and `now` when we looked.
+struct View { days: Vec<Day>, story: Vec<Stretch>, what: str, why: str, cut: u64, now: i64 }
+
+/// What happened in words, then a row for each day in `from..to`.
+fn Pen.timeline(pen: Pen, v: View, from: u64, to: u64, chosen: Option<u64>) -> Vec<str> needs { std.sys.Clock } {
+    let lines: Vec<str> = [pen.words(BOLD, v.what).ended(), pen.words(DIM, v.why).ended(), "", pen.hours(v.cut, from).ended()]
+    for i in from..to { lines.push(pen.day(v.days[i], chosen == .Some(i)).ended()) }
+    let below = v.days.len() - to
+    lines.push(pen.words(DIM, if below > 0 { "↓ $below more" } else { "" }).ended())
     lines
 }

@@ -39,39 +39,49 @@ fn deaths(all: [Boot], days: u64) -> (str, str) {
     ("Your laptop died ${times(total)} ${period(days)}.", why)
 }
 
-/// The columns of the terminal we print to, or 80 if it's something else.
-fn terminal_width() -> u64 needs { std.sys.Tty } {
+fn look(all: [Boot], now: i64, width: u64) -> View needs { std.sys.Clock } {
+    let cut = pieces(width)
+    let days = timeline(all, now, 21, cut)
+    let start = if days.is_empty() { now } else { days[0].span.start }
+    let (what, why) = deaths([b.clone() for b in all if b.span.end >= start], days.len())
+    View { days, story: story(all), what, why, cut, now }
+}
+
+/// The columns and rows of the terminal we print to, or 80 by 24 if it's something else.
+fn terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     let fd = std.os.from_raw(1)
     let size = try std.sys.Tty.winsize(fd)
     let _ = std.os.into_raw(move fd)
-    if size is .Ok(s) && s.cols.to_u64() >= NARROWEST { s.cols.to_u64() } else { 80 }
+    if size is .Ok(s) && s.cols > 0 && s.rows > 0 { (s.cols.to_u64(), s.rows.to_u64()) } else { (80, 24) }
 }
 
-fn screen(all: [Boot]) -> str needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
-    let width = pieces(terminal_width())
-    let days = timeline(all, std.sys.Clock.wall().ns / 1000, 21, width)
-    if days.is_empty() { return "" }
-    let shown = [b.clone() for b in all if b.span.end >= days[0].span.start]
-    let (what, why) = deaths(shown, days.len())
-    let pen = Pen { palette: BLOOD, color: std.sys.Stdio.is_tty(1) }
-    let out = ""
-    for line in pen.page(days, what, why, width) { out.push("$line\n") }
-    out
+fn page(all: [Boot], now: i64) -> str needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+    let width = terminal_size().0
+    let v = look(all, now, width)
+    let pen = Pen { palette: BLOOD, color: std.sys.Stdio.is_tty(1), width }
+    let lines = pen.timeline(v, 0, v.days.len(), .None)
+    lines.push(pen.legend().ended())
+    "${std.text.join(lines, "\n")}\n"
 }
 
 fn usage() -> str {
-    "Usage: bledout [--help | --version]\n"
+    "Usage: bledout [--help | --version]\n\nPick a day with the arrow keys and press q to quit. Redirected output only prints the timeline.\n"
 }
 
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty, Tools } fails { std.sys.IoError } {
+pub fn main() -> u8 needs {
+    std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty, Tools
+} fails { std.sys.IoError } {
     let .Some(asked) = command(std.os.args()) else {
         std.sys.Stdio.eprintln(usage().trim())
         return 2
     }
     match asked {
         .Show => {
-            let all = try { read_boots()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
-            std.sys.Stdio.write_out(screen(all))?
+            let now = std.sys.Clock.wall().ns / 1000
+            let all = try { read_boots(now)? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
+            if std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) { browse(all, now)? } else {
+                std.sys.Stdio.write_out(page(all, now))?
+            }
         },
         .Help => std.sys.Stdio.write_out(usage())?,
         .Version => std.sys.Stdio.write_out("bledout $VERSION\n")?,

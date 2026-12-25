@@ -15,14 +15,15 @@ enum End {
     Died { asleep: bool, battery: bool },
 }
 
+/// `shut` is when the lid was shut.
 @derive(Eq, Show)
-struct Boot { id: str, span: Span, how: End, sleeps: Vec<Span> }
+struct Boot { id: str, span: Span, how: End, sleeps: Vec<Span>, shut: Vec<Span> = [] }
 
 /// How recent a low battery warning must be to explain a death: 15 minutes, not counting sleep.
 const WARNING: i64 = 15 * 60 * 1_000_000
 
 /// What is known about a boot while reading its entries.
-struct Reading { boot: Boot, up: i64, asleep: bool = false, stopped: bool = false, warned: Option<i64> = .None }
+struct Reading { boot: Boot, up: i64, asleep: bool = false, shut: bool = false, stopped: bool = false, warned: Option<i64> = .None }
 
 /// The clock is often wrong until a boot is under way: hours ahead if the computer also runs
 /// Windows, years behind if its little battery is flat. So a boot's start is counted back from the
@@ -38,6 +39,8 @@ fn Reading.add(mut r: Reading, e: Entry) {
         .LogStop => r.stopped = true,
         .Sleep => { r.boot.sleeps.push(Span { start: e.wall, end: e.wall }); r.asleep = true },
         .Wake => if r.asleep { r.wake(e.wall) },
+        .LidShut => if !r.shut { r.boot.shut.push(Span { start: e.wall, end: e.wall }); r.shut = true },
+        .LidOpen => if r.shut { r.open(e.wall) },
         .LowBattery => r.warned = .Some(e.up),
         .Newest => (),
     }
@@ -49,10 +52,17 @@ fn Reading.wake(mut r: Reading, at: i64) {
     r.asleep = false
 }
 
+fn Reading.open(mut r: Reading, at: i64) {
+    let last = r.boot.shut.len() - 1
+    r.boot.shut[last].end = at
+    r.shut = false
+}
+
 fn Reading.finish(move r: Reading, current: str) -> Boot {
     let end = r.boot.span.end
     let asleep = r.asleep
     if asleep { r.wake(end) }
+    if r.shut { r.open(end) }
     let battery = if r.warned is .Some(up) { r.up - up <= WARNING } else { false }
     r.boot.how = if r.boot.id == current { .Running } else if r.stopped { .Off } else { .Died { asleep, battery } }
     let Reading { boot, .. } = move r
@@ -86,13 +96,16 @@ fn current_boot() -> Option<str> needs { std.sys.Fs } {
     }
 }
 
-/// Everything the log knows about past boots, oldest first.
-fn read_boots() -> Vec<Boot> needs { std.sys.Fs, Tools } fails { NoLog } {
+/// Everything the log knows about past boots, oldest first. The current one lasts until `now`.
+fn read_boots(now: i64) -> Vec<Boot> needs { std.sys.Fs, Tools } fails { NoLog } {
     let log = read_log()?
     let current = current_boot() ?? log[log.len() - 1].boot.clone()
     // Nothing marks the end of a boot that ended without warning: ask for its newest entry.
     let open = [b.id.clone() for b in boots(log, current) if b.how != .Off]
     for e in low_battery()? { if open.contains(e.boot) { log.push(e.clone()) } }
     for id in open { if newest(id)? is .Some(e) { log.push(e.clone()) } }
-    boots(log, current)
+    let all = boots(log, current)
+    let last = all.len() - 1
+    if all[last].how is .Running { all[last].span.end = std.num.max(all[last].span.end, now) }
+    all
 }

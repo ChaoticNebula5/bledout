@@ -1,0 +1,139 @@
+/// The timeline with a day to pick. It's drawn where the cursor is, like any command's output, and
+/// stays there afterwards.
+namespace bledout
+
+/// Splits what was typed into keys. An arrow arrives as several bytes: "\x1b[A" or "\x1bOA".
+fn keys(typed: [u8]) -> Vec<str> {
+    let found: Vec<str> = []
+    let i: u64 = 0
+    while i < typed.len {
+        let start = i
+        i += 1
+        if typed[start] == 27 && i < typed.len && (typed[i] == '[' || typed[i] == 'O') {
+            i += 1
+            while i < typed.len {
+                i += 1
+                if typed[i - 1] >= 64 && typed[i - 1] <= 126 { break }
+            }
+        }
+        found.push(std.text.from_utf8_slice(typed[start..i]) ?? "")
+    }
+    found
+}
+
+/// How many days and how many lines of story fit in `rows`, next to the 8 lines that are always
+/// there. The days come first, but leave room for 6 lines.
+fn share(rows: u64, days: u64) -> (u64, u64) {
+    let free = std.num.max(rows, 12) - 9
+    let shown = std.num.min(days, std.num.max(free - std.num.min(free, 6), 2))
+    (shown, free - shown)
+}
+
+/// Which day is chosen, and which is the first one shown.
+@derive(Copy)
+struct Place { chosen: u64, top: u64 = 0 }
+
+/// Scrolls just enough to show the chosen day.
+fn Place.scroll(mut p: Place, shown: u64, days: u64) {
+    if p.chosen < p.top { p.top = p.chosen }
+    if p.chosen >= p.top + shown { p.top = p.chosen + 1 - shown }
+    p.top = std.num.min(p.top, days - shown)
+}
+
+fn Pen.controls(pen: Pen) -> str {
+    let line = pen.legend()
+    let help = "↑↓ day   q quit"
+    if line.used + 6 + columns(help) > pen.width { return pen.words(DIM, help).ended() }
+    pen.put(mut line, DIM, "      $help")
+    line.ended()
+}
+
+/// The lines to show while picking a day, at most `rows`.
+fn Pen.browser(pen: Pen, v: View, mut p: Place, rows: u64) -> Vec<str> needs { std.sys.Clock } {
+    let (shown, room) = share(rows, v.days.len())
+    p.scroll(shown, v.days.len())
+    let lines = pen.timeline(v, p.top, p.top + shown, .Some(p.chosen))
+    for line in pen.story(v.days[p.chosen], v.story, v.now, room) { lines.push(line.clone()) }
+    lines.push("")
+    lines.push(pen.controls())
+    while lines.len() > rows { let _ = lines.pop() ?? "" }
+    lines
+}
+
+/// What stays in the terminal afterwards: every day, and the story of the chosen one.
+fn Pen.farewell(pen: Pen, v: View, chosen: u64) -> Vec<str> needs { std.sys.Clock } {
+    let lines = pen.timeline(v, 0, v.days.len(), .None)
+    for line in pen.story(v.days[chosen], v.story, v.now, 100) { lines.push(line.clone()) }
+    lines.push("")
+    lines.push(pen.legend().ended())
+    lines
+}
+
+/// Codes that draw `lines` from the cursor down, over what's there, and hold back until all is done.
+fn over(lines: [str]) -> str {
+    let out = "\x1b[?2026h"
+    for i in 0..lines.len {
+        if i > 0 { out.push("\r\n") }
+        out.push("\r\x1b[K${lines[i]}")
+    }
+    out.push("\x1b[J")
+    out
+}
+
+/// Shows the timeline and lets you pick a day, until you quit.
+///
+/// The cursor waits, hidden, on the first line. When the window changes size a terminal moves text
+/// around, but keeps the cursor on its line, so everything below it is still ours to redraw.
+fn browse(all: [Boot], now: i64) needs { std.os.Libc, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    if std.os.term_exit_enter_raw(0, 1) != 0 { return }
+    defer { let _ = std.os.term_exit_finish_for(1, 1) }
+    // If something kills us, the cursor comes back and the picture goes.
+    let _ = std.os.term_exit_step_for(1, 1, b"\x1b[?25l", b"\x1b[?25h\x1b[J")
+    let (width, rows) = terminal_size()
+    let pen = Pen { palette: BLOOD, color: true, width }
+    let v = look(all, now, width)
+    if v.days.is_empty() { return }
+    let place = Place { chosen: worst(v.days) }
+    let events: Vec<std.sys.PollEvent> = []
+    let typed = std.bytes.Bytes.new()
+    let changed = true
+    let before = (width, rows)
+    loop {
+        if changed {
+            let lines = pen.browser(v, mut place, rows)
+            std.sys.Stdio.write_out("${over(lines)}${if lines.len() > 1 { "\x1b[${lines.len() - 1}A" } else { "" }}\r\x1b[?2026l")?
+            changed = false
+        }
+        // Blood can't tell us that the window changed size, so look four times a second.
+        if std.sys.Poll.wait(mut poll, mut events, .Some(250_000_000))? > 0 {
+            typed.clear()
+            if std.sys.Stdio.read_in_max(mut typed, 1024)? == 0 { break }
+            let quit = false
+            for key in keys(typed.view_of()) {
+                match key {
+                    "\x1b[A" | "\x1bOA" | "k" => if place.chosen > 0 { place.chosen -= 1 },
+                    "\x1b[B" | "\x1bOB" | "j" => if place.chosen + 1 < v.days.len() { place.chosen += 1 },
+                    // Escape, Ctrl-C, Ctrl-D and Enter.
+                    "q" | "\x1b" | "\x03" | "\x04" | "\r" => quit = true,
+                    _ => (),
+                }
+            }
+            if quit { break }
+            changed = true
+        }
+        // Each redraw at a passing size could leave a stray copy above, so wait until it settles.
+        let size = terminal_size()
+        if size == before && size != (width, rows) {
+            width = size.0
+            rows = size.1
+            pen.width = width
+            v = look(all, now, width)
+            changed = true
+        }
+        before = size
+    }
+    std.sys.Stdio.write_out("${over(pen.farewell(v, place.chosen))}\r\n\x1b[?2026l")?
+}

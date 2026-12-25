@@ -8,6 +8,8 @@ enum Kind {
     LogStop,
     Sleep,
     Wake,
+    LidShut,
+    LidOpen,
     /// The battery is nearly empty, so the desktop asked for sleep.
     LowBattery,
     /// The newest entry of a boot, whatever it says.
@@ -24,11 +26,13 @@ struct Entry { boot: str, kind: Kind, wall: i64, up: i64 }
 struct NoLog { reason: str }
 
 /// systemd marks these entries with fixed ids, listed in its `sd-messages.h`.
-const IDS: [(str, Kind); 4] = [
+const IDS: [(str, Kind); 6] = [
     ("f77379a8490b408bbe5f6940505a777b", .LogStart),
     ("d93fb3c9c24d451a97cea615ce59c00b", .LogStop),
     ("6bbd95ee977941e497c48be27c254128", .Sleep),
     ("8811e6df2a8e40f58a94cea26f8ebf14", .Wake),
+    ("b72ea4a2881545a0b50e200e55b9b070", .LidShut),
+    ("b72ea4a2881545a0b50e200e55b9b06f", .LidOpen),
 ]
 
 fn kind_of(id: str) -> Option<Kind> {

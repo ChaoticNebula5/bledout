@@ -1,0 +1,120 @@
+/// The story of a day, and picking days, with made-up boots.
+namespace bledout
+
+/// The two days before `now`, 3 March at noon: a restless night that ends in a death, a day off,
+/// and a restart that nothing explains.
+fn week() -> Vec<Boot> {
+    let sleeps: Vec<Span> = [Span { start: MARCH + 2 * HOUR, end: MARCH + 23 * HOUR }]
+    for i in 0..5i64 { sleeps.push(Span { start: MARCH + (23 + i) * HOUR, end: MARCH + (24 + i) * HOUR - 1000 }) }
+    sleeps.push(Span { start: MARCH + 28 * HOUR, end: MARCH + 28 * HOUR })
+    let first = on(MARCH - 3 * HOUR, MARCH + 28 * HOUR, .Died { asleep: true, battery: true }, sleeps)
+    first.shut.push(Span { start: MARCH + 2 * HOUR, end: MARCH + 28 * HOUR })
+    [
+        first,
+        on(MARCH + 40 * HOUR, MARCH + 50 * HOUR, .Died { asleep: false, battery: false }, []),
+        on(MARCH + 50 * HOUR + 1, MARCH + 60 * HOUR, .Running, [Span { start: MARCH + 52 * HOUR, end: MARCH + 53 * HOUR }]),
+    ]
+}
+
+const NOON: i64 = MARCH + 60 * HOUR
+
+test "the story of a day" {
+    provide { Utc } {
+        let v = look(week(), NOON, 80)
+        let told = [["${d.when(s, NOON)}: ${s.words()}" for s in d.story(v.story)] for d in v.days]
+        assert told.len() == 4
+        assert told[1] == [
+            "28 Feb 21:00 → 02:00: awake for 5h 0m",
+            "02:00 → 23:00: asleep for 21h 0m, lid shut",
+            "23:00 → 02 Mar 03:59: kept waking up, 6 times with the lid shut",
+        ]
+        assert told[2] == [
+            "01 Mar 23:00 → 03:59: kept waking up, 6 times with the lid shut",
+            "04:00: died in its sleep, the battery ran out",
+            "04:00 → 16:00: off for 12h 0m",
+            "16:00 → 03 Mar 02:00: awake for 10h 0m",
+        ]
+        assert told[3] == [
+            "02 Mar 16:00 → 02:00: awake for 10h 0m",
+            "02:00: died, and nothing in the log says why",
+            "02:00 → 04:00: awake for 2h 0m",
+            "04:00 → 05:00: asleep for 1h 0m",
+            "05:00 → now: awake for 7h 0m",
+        ]
+        assert worst(v.days) == 3
+        assert worst([]) == 0
+    }
+}
+
+test "how long it took" {
+    // From 00:00:50 to 00:07:10.
+    assert (Span { start: 50_000_000, end: 7 * MINUTE + 10_000_000 }).duration() == "7m"
+    assert (Span { start: MARCH, end: MARCH + 60 * MINUTE }).duration() == "1h 0m"
+    assert (Span { start: MARCH, end: MARCH + 48 * HOUR - 1 }).duration() == "47h 59m"
+    assert (Span { start: MARCH, end: MARCH + 59 * HOUR + 40 * MINUTE }).duration() == "2d 11h"
+}
+
+test "a busy day keeps its death and its longest stretches" {
+    provide { Utc } {
+        let all: Vec<Stretch> = []
+        for i in 0..10i64 {
+            let start = MARCH + i * HOUR
+            all.push(Stretch { span: Span { start, end: start + (i + 2) * MINUTE }, what: .Asleep })
+        }
+        all.push(Stretch { span: Span { start: MARCH + 12 * HOUR, end: MARCH + 12 * HOUR }, what: .Died { asleep: true, battery: false } })
+        let kept = shorten(all, 3)
+        assert [k.span.start for k in kept] == [MARCH + 8 * HOUR, MARCH + 9 * HOUR, MARCH + 12 * HOUR]
+        let day = Day { date: std.time.civil_from_days(MARCH / 1_000_000 / DAY_SECONDS), span: Span { start: MARCH, end: MARCH + 24 * HOUR }, cells: [], deaths: [] }
+        let narrow = (Pen { palette: BLOOD, color: false, width: 60 }).story(day, all, NOON, 4)
+        assert narrow.len() == 5
+        assert narrow[3].contains("died in its sleep")
+        assert narrow[4] == "and 8 shorter ones"
+        // Next to each other there's room for all.
+        let wide = std.text.join((Pen { palette: BLOOD, color: false, width: 300 }).story(day, all, NOON, 4), "\n")
+        assert wide.contains("died in its sleep") && !wide.contains("shorter")
+    }
+}
+
+test "typing becomes keys" {
+    assert keys(b"\x1b[A\x1bOBj\x1b[1;5Cq") == ["\x1b[A", "\x1bOB", "j", "\x1b[1;5C", "q"]
+    assert keys(b"\x1b") == ["\x1b"]
+    assert keys(b"\x1b[") == ["\x1b["]
+}
+
+test "clipping text" {
+    assert clip("▇▇·x", 3) == "▇▇·"
+    assert clip("ab", 5) == "ab"
+    assert clip("", 5) == ""
+}
+
+test "the picture fits any terminal, and the chosen day is always in sight" {
+    provide { Utc } {
+        for width in [1u64, 30, 52, 80, 104, 128, 171, 172, 300] {
+            let v = look(week(), NOON + 25 * 24 * HOUR, width)
+            assert v.days.len() == 21
+            let pen = Pen { palette: BLOOD, color: false, width }
+            for rows in [1u64, 2, 12, 15, 24, 36, 80] {
+                let place = Place { chosen: 20 }
+                for chosen in [20u64, 0, 10, 20, 9] {
+                    place.chosen = chosen
+                    let lines = pen.browser(v, mut place, rows)
+                    assert lines.len() <= rows
+                    for line in lines { assert columns(line) <= width }
+                    assert chosen >= place.top && chosen < place.top + share(rows, 21).0
+                }
+            }
+            for line in pen.farewell(v, 3) { assert columns(line) <= width }
+        }
+    }
+}
+
+test "the terminal keeps its own background, and its colors afterwards" {
+    provide { Utc } {
+        let v = look(week(), NOON, 80)
+        for line in (Pen { palette: BLOOD, color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30) {
+            assert !line.contains("[48;") && !line.contains(";48;")
+            let codes = [c.clone() for c in line.split("\x1b[")]
+            assert codes.len() == 1 || codes[codes.len() - 1].starts_with("0m")
+        }
+    }
+}

@@ -1,0 +1,126 @@
+/// Tells what happened on a day, as a short list.
+namespace bledout
+
+@derive(Copy, Eq, Show)
+enum What {
+    Off,
+    Awake,
+    Asleep,
+    /// Asleep, but it woke up this many times.
+    Restless(u64),
+    Died { asleep: bool, battery: bool },
+}
+
+/// `shut` says the lid was shut for most of it.
+@derive(Copy, Eq, Show)
+struct Stretch { span: Span, what: What, shut: bool = false }
+
+/// Adds a stretch that continues the last one, or a new one. Under a minute isn't worth a line.
+fn add(mut all: Vec<Stretch>, s: Stretch) {
+    if s.span.end - s.span.start < MINUTE { return }
+    if all.len() > 0 {
+        let last = all.len() - 1
+        if all[last].what == s.what && s.span.start - all[last].span.end < MINUTE {
+            all[last].span.end = s.span.end
+            all[last].shut = all[last].shut && s.shut
+            return
+        }
+    }
+    all.push(s)
+}
+
+fn shut_during(b: Boot, span: Span) -> bool {
+    let shut: i64 = 0
+    for s in b.shut { shut += overlap(s, span) }
+    shut * 2 > span.end - span.start
+}
+
+/// Everything from the first boot to the last, in order.
+fn story(all: [Boot]) -> Vec<Stretch> {
+    let found: Vec<Stretch> = []
+    for i in 0..all.len {
+        let b = all[i]
+        if i > 0 { add(mut found, Stretch { span: Span { start: all[i - 1].span.end, end: b.span.start }, what: .Off }) }
+        let fits = restless(b)
+        let edge = b.span.start
+        for s in b.sleeps {
+            if s.start < edge { continue }
+            add(mut found, Stretch { span: Span { start: edge, end: s.start }, what: .Awake })
+            add(mut found, Stretch { span: s, what: .Asleep, shut: shut_during(b, s) })
+            edge = s.end
+            for f in fits {
+                if f.span.start != edge { continue }
+                add(mut found, Stretch { span: f.span, what: .Restless(f.wakes), shut: shut_during(b, f.span) })
+                edge = f.span.end
+            }
+        }
+        add(mut found, Stretch { span: Span { start: edge, end: b.span.end }, what: .Awake })
+        if b.how is .Died { asleep, battery } {
+            found.push(Stretch { span: Span { start: b.span.end, end: b.span.end }, what: .Died { asleep, battery } })
+        }
+    }
+    found
+}
+
+/// The part of the story that touches a day.
+fn Day.story(d: Day, all: [Stretch]) -> Vec<Stretch> {
+    [s for s in all if s.span.start < d.span.end && (s.span.end > d.span.start || s.span.start == d.span.start)]
+}
+
+/// The day worth looking at first: the last one with a death, or else today.
+fn worst(days: [Day]) -> u64 {
+    let found = std.num.max(days.len, 1) - 1
+    for i in 0..days.len { if !days[i].deaths.is_empty() { found = i } }
+    found
+}
+
+/// "3h 20m", "45m", or "2d 11h" from two days on. Counts from minute to minute, like a clock.
+fn Span.duration(s: Span) -> str {
+    let minutes = s.end.div_floor(MINUTE) - s.start.div_floor(MINUTE)
+    let hours = minutes / 60
+    if hours >= 48 { "${hours / 24}d ${hours % 24}h" } else if hours > 0 { "${hours}h ${minutes % 60}m" } else { "${minutes}m" }
+}
+
+/// Leaves out the shortest stretches until at most `room` are left, but never a death.
+fn shorten(all: [Stretch], room: u64) -> Vec<Stretch> {
+    let kept = all.to_vec()
+    while kept.len() > room {
+        let shortest: Option<u64> = .None
+        for i in 0..kept.len() {
+            if kept[i].what is .Died { .. } { continue }
+            let long = kept[i].span.end - kept[i].span.start
+            if shortest is .Some(j) && kept[j].span.end - kept[j].span.start <= long { continue }
+            shortest = .Some(i)
+        }
+        let .Some(i) = shortest else { break }
+        kept = [kept[k] for k in 0..kept.len() if k != i]
+    }
+    kept
+}
+
+/// What happened, in words.
+fn Stretch.words(s: Stretch) -> str {
+    let long = s.span.duration()
+    match s.what {
+        .Off => "off for $long",
+        .Awake => "awake for $long",
+        .Asleep => "asleep for $long${if s.shut { ", lid shut" } else { "" }}",
+        .Restless(wakes) => "kept waking up, $wakes times${if s.shut { " with the lid shut" } else { "" }}",
+        .Died { asleep, battery } => {
+            let how = if asleep { "died in its sleep" } else { "died" }
+            if battery { "$how, the battery ran out" } else { "$how, and nothing in the log says why" }
+        },
+    }
+}
+
+/// "05:34", with the date if it's not on this day.
+fn Day.clock(d: Day, at: i64) -> str needs { std.sys.Clock } {
+    std.time.format_civil(here(at), if at >= d.span.start && at < d.span.end { "%H:%M" } else { "%d %b %H:%M" })
+}
+
+/// When it happened: "00:25 → 05:34". `now` is when we looked.
+fn Day.when(d: Day, s: Stretch, now: i64) -> str needs { std.sys.Clock } {
+    if s.span.end == s.span.start { return d.clock(s.span.start) }
+    let to = if s.span.end >= now { "now" } else { d.clock(s.span.end) }
+    "${d.clock(s.span.start)} → $to"
+}
