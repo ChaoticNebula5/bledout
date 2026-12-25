@@ -26,10 +26,16 @@ layer FakeLog: Tools {
     }
 }
 
+/// A user who may only read their own messages. Like the real one, it doesn't mention that with JSON.
 layer NoAccess: Tools {
     fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
-        Answer { text: "", errors: "Hint: You are currently not seeing messages from other users and the system.\n" }
+        let json = std.text.join(args.to_vec(), " ").contains("-o json")
+        Answer { text: "", errors: if json { "" } else { "Hint: You are currently not seeing messages from other users and the system.\n" } }
     }
+}
+
+layer EmptyLog: Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } { Answer { text: "" } }
 }
 
 layer NoSystemd: Tools {
@@ -72,6 +78,10 @@ test "says why there's no log" {
     provide { NoAccess } {
         let said = try { let _ = read_log()?; "" } catch { NoLog { reason } => reason.clone() }
         assert said.contains("systemd-journal")
+    }
+    provide { EmptyLog } {
+        let said = try { let _ = read_log()?; "" } catch { NoLog { reason } => reason.clone() }
+        assert said == "The system log is empty."
     }
     provide { NoSystemd } {
         let said = try { let _ = read_log()?; "" } catch { NoLog { reason } => reason.clone() }

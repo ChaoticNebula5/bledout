@@ -66,21 +66,27 @@ fn entries(text: str, kind: Option<Kind>) -> Vec<Entry> {
 }
 
 fn journalctl(args: [str]) -> Answer needs { Tools } fails { NoLog } {
-    let all: Vec<str> = ["--no-pager", "-o", "json", "--output-fields=MESSAGE_ID"]
-    for a in args { all.push(a.clone()) }
-    try { Tools.ask("journalctl", all)? } catch {
+    try { Tools.ask("journalctl", args)? } catch {
         NoTool { .. } => fail NoLog { reason: "bledout needs systemd, and there's no journalctl here." }
     }
 }
 
+fn query(args: [str], kind: Option<Kind>) -> Vec<Entry> needs { Tools } fails { NoLog } {
+    let all: Vec<str> = ["--no-pager", "-o", "json", "--output-fields=MESSAGE_ID"]
+    for a in args { all.push(a.clone()) }
+    entries(journalctl(all)?.text, kind)
+}
+
 /// Every entry we need, oldest first.
 fn read_log() -> Vec<Entry> needs { Tools } fails { NoLog } {
-    let query: Vec<str> = ["MESSAGE_ID=${known.0}" for known in IDS]
-    let out = journalctl(query)?
-    let found = entries(out.text, .None)
+    let ids: Vec<str> = ["MESSAGE_ID=${known.0}" for known in IDS]
+    let found = query(ids, .None)?
     if !found.is_empty() { return found }
+    // When asked for JSON it doesn't say that it's hiding something.
+    let said = journalctl(["--no-pager", "-n", "1"])?.errors
+    let hidden = said.contains("not seeing messages") || said.contains("insufficient permissions")
     fail NoLog {
-        reason: if out.errors.contains("not seeing messages") {
+        reason: if hidden {
             "You aren't allowed to read the system log. Run this, then log out and back in:\n  sudo usermod -aG systemd-journal $$USER"
         } else { "The system log is empty." }
     }
@@ -88,13 +94,11 @@ fn read_log() -> Vec<Entry> needs { Tools } fails { NoLog } {
 
 /// The newest entry of one boot: the last sign of life if it ended without warning.
 fn newest(boot: str) -> Option<Entry> needs { Tools } fails { NoLog } {
-    let out = journalctl(["-q", "-b", boot.clone(), "-n", "1"])?
-    let found = entries(out.text, .Some(.Newest))
+    let found = query(["-q", "-b", boot.clone(), "-n", "1"], .Some(.Newest))?
     (try found.pop()).ok()
 }
 
 /// Each time the battery was nearly empty: UPower then asks systemd to put the computer to sleep.
 fn low_battery() -> Vec<Entry> needs { Tools } fails { NoLog } {
-    let out = journalctl(["-q", "_SYSTEMD_UNIT=systemd-logind.service", "-g", "upowerd"])?
-    entries(out.text, .Some(.LowBattery))
+    query(["-q", "_SYSTEMD_UNIT=systemd-logind.service", "-g", "upowerd"], .Some(.LowBattery))?
 }
