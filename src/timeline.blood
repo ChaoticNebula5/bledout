@@ -16,7 +16,8 @@ enum Cell {
 @derive(Copy, Eq, Show)
 struct Death { at: i64, asleep: bool, battery: bool }
 
-struct Day { date: std.time.Date, span: Span, cells: Vec<Cell>, deaths: Vec<Death> }
+/// `levels` is how full the battery was in each cell, only filled in when that's what we show.
+struct Day { date: std.time.Date, span: Span, cells: Vec<Cell>, deaths: Vec<Death>, levels: Vec<Option<i64>> = [] }
 
 /// A stretch in which the computer kept waking up and going straight back to sleep.
 @derive(Copy, Eq, Show)
@@ -105,4 +106,19 @@ fn timeline(all: [Boot], now: i64, count: u64, width: u64) -> Vec<Day> needs { s
         days.push(Day { date: std.time.civil_from_days(n), span, cells, deaths })
     }
     days
+}
+
+/// The days with battery levels, each with a level for every cell.
+fn charged(days: [Day], levels: [Level]) -> Vec<Day> needs { std.sys.Clock } {
+    let found: Vec<Day> = []
+    if levels.len == 0 { return found }
+    for d in days {
+        if d.span.end <= levels[0].at { continue }
+        let midnight = std.time.days_from_civil(d.date) * DAY_SECONDS
+        let pieces = d.cells.len().to_i64()
+        let filled = d.clone()
+        for i in 0..pieces { filled.levels.push(level_at(levels, moment(midnight + DAY_SECONDS * (2 * i + 1) / (2 * pieces)))) }
+        found.push(filled)
+    }
+    found
 }

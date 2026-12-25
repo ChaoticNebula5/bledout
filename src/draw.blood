@@ -62,6 +62,11 @@ const ASLEEP: str = "▄"
 const OFF: str = "·"
 const DIED: str = "✖"
 
+/// Battery levels, from empty to full.
+const LEVELS: [str; 7] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇"]
+
+fn bar(percent: i64) -> str { LEVELS[std.num.clamp(percent * 7 / 100, 0, 6).to_u64()] }
+
 const LABEL: u64 = 10
 const NOTE: u64 = 14
 
@@ -71,17 +76,19 @@ fn pieces(width: u64) -> u64 {
     24
 }
 
-fn Pen.cells(pen: Pen, mut line: Line, cells: [Cell]) {
+fn Pen.cells(pen: Pen, mut line: Line, d: Day) {
     let p = pen.palette
-    for i in 0..cells.len {
-        match cells[i] {
-            .Blank => pen.put(mut line, PLAIN, " "),
-            .Off => pen.put(mut line, p.off, OFF),
-            .Awake => pen.put(mut line, p.awake, AWAKE),
-            .Asleep => pen.put(mut line, p.asleep, ASLEEP),
-            .Restless => if i % 2 == 0 { pen.put(mut line, p.asleep, ASLEEP) } else { pen.put(mut line, p.awake, AWAKE) },
-            .Died => pen.put(mut line, BOLD, DIED),
+    for i in 0..d.cells.len() {
+        let asleep = match d.cells[i] {
+            .Blank => { pen.put(mut line, PLAIN, " "); continue },
+            .Off => { pen.put(mut line, p.off, OFF); continue },
+            .Died => { pen.put(mut line, BOLD, DIED); continue },
+            .Awake => false,
+            .Asleep => true,
+            .Restless => i % 2 == 0,
         }
+        let mark = if d.levels.is_empty() { if asleep { ASLEEP } else { AWAKE } } else if d.levels[i] is .Some(l) { bar(l) } else { " " }
+        pen.put(mut line, if asleep { p.asleep } else { p.awake }, mark)
     }
 }
 
@@ -95,7 +102,7 @@ fn Pen.day(pen: Pen, d: Day, chosen: bool) -> Line needs { std.sys.Clock } {
     let line = Line {}
     pen.put(mut line, if chosen { CHOSEN } else { DIM }, d.name())
     pen.pad(mut line, LABEL + 2)
-    pen.cells(mut line, d.cells)
+    pen.cells(mut line, d)
     if d.deaths.is_empty() { return line }
     pen.put(mut line, PLAIN, "  ")
     pen.put(mut line, BOLD, "$DIED ")
@@ -123,11 +130,11 @@ fn Pen.key(pen: Pen, mut line: Line, style: str, mark: str, name: str) {
     pen.put(mut line, DIM, " $name")
 }
 
-fn Pen.legend(pen: Pen) -> Line {
+fn Pen.legend(pen: Pen, battery: bool) -> Line {
     let p = pen.palette
     let line = Line {}
     pen.key(mut line, p.awake, AWAKE, "awake")
-    pen.key(mut line, p.asleep, ASLEEP, "asleep")
+    pen.key(mut line, p.asleep, if battery { AWAKE } else { ASLEEP }, "asleep")
     pen.key(mut line, p.off, OFF, "off")
     pen.key(mut line, BOLD, DIED, "died")
     line
@@ -180,8 +187,9 @@ fn Pen.story(pen: Pen, d: Day, all: [Stretch], now: i64, rows: u64) -> Vec<str> 
     lines
 }
 
-/// Everything to draw. `cut` is how many pieces a day is cut into, and `now` when we looked.
-struct View { days: Vec<Day>, story: Vec<Stretch>, what: str, why: str, cut: u64, now: i64 }
+/// Everything to draw. `cut` is how many pieces a day is cut into, `now` is when we looked, and
+/// `battery` says that bars show how full it was.
+struct View { days: Vec<Day>, story: Vec<Stretch>, what: str, why: str, cut: u64, now: i64, battery: bool }
 
 /// What happened in words, then a row for each day in `from..to`.
 fn Pen.timeline(pen: Pen, v: View, from: u64, to: u64, chosen: Option<u64>) -> Vec<str> needs { std.sys.Clock } {

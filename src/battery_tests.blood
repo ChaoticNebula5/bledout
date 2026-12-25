@@ -1,0 +1,102 @@
+/// Battery levels, with made-up answers from UPower.
+namespace bledout
+
+const HISTORY: str = "{\"type\":\"a(udu)\",\"data\":[[[300,48.6,2],[200,51,2],[250,0,0],[100,60.0,1],[999,70.0,2]]]}\n"
+
+/// A laptop with a mouse. With `two`, it has two batteries of its own.
+layer Laptop(two: bool): Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
+        let asked = std.text.join(args.to_vec(), " ")
+        assert program == "busctl" && asked.contains("--auto-start=no")
+        let text = if asked.ends_with("EnumerateDevices") {
+            "{\"type\":\"ao\",\"data\":[[\"/d/battery_BAT0\",\"/d/battery_mouse\",\"/d/line_power_AC\"${if two { ",\"/d/battery_BAT1\"" } else { "" }}]]}\n"
+        } else if asked.ends_with("PowerSupply") {
+            "{\"type\":\"b\",\"data\":${!asked.contains("mouse")}}\n"
+        } else if asked.contains("/d/battery_BAT0") && asked.contains("GetHistory") { HISTORY.clone() } else { "" }
+        Answer { text }
+    }
+}
+
+test "reading battery levels" {
+    let second: i64 = 1_000_000
+    provide { Laptop(false) } {
+        // Sorted, without the empty reading and the one from the future.
+        assert read_levels(400 * second) == [
+            Level { at: 100 * second, percent: 60, using: false },
+            Level { at: 200 * second, percent: 51, using: true },
+            Level { at: 300 * second, percent: 49, using: true },
+        ]
+    }
+    provide { Laptop(true) } { assert read_levels(400 * second).is_empty() }
+    provide { NoSystemd } { assert read_levels(400 * second).is_empty() }
+    for bad in ["", "{", "{\"data\":[]}", "{\"data\":[[[1]]]}", "{\"data\":[[[\"a\",2,3]]]}"] { assert (try levels(bad, second)).is_err() }
+}
+
+fn at(hours: i64, percent: i64) -> Level { Level { at: MARCH + hours * HOUR, percent, using: true } }
+
+test "an empty battery explains a death without a warning" {
+    let died: End = .Died { asleep: false, battery: false }
+    for (percent, battery) in [(4i64, true), (40, false)] {
+        let all: Vec<Boot> = [on(MARCH, MARCH + 5 * HOUR, died, [])]
+        blame(mut all, [at(1, 90), at(4, percent), at(6, 1)])
+        assert all[0].how == .Died { asleep: false, battery }
+    }
+}
+
+test "what each stretch took from the battery" {
+    let all = story([
+        on(MARCH, MARCH + 10 * HOUR, .Off, [Span { start: MARCH + 2 * HOUR, end: MARCH + 8 * HOUR }]),
+        on(MARCH + 14 * HOUR, MARCH + 16 * HOUR, .Died { asleep: false, battery: false }, []),
+        on(MARCH + 40 * HOUR, MARCH + 41 * HOUR, .Running, []),
+    ])
+    let levels = [at(0, 90), at(1, 70), at(2, 50), at(8, 44), at(9, 30), at(10, 20), at(14, 18), at(15, 10), at(40, 100)]
+    charge(mut all, levels)
+    assert [s.words() for s in all] == [
+        "awake for 2h 0m, battery 90% → 50%",
+        "asleep for 6h 0m, battery 50% → 44%",
+        "awake for 2h 0m, battery 44% → 20%",
+        "off for 4h 0m, battery 20% → 18%",
+        "awake for 2h 0m, battery 18% → 10%",
+        "died with 10% battery left, the log doesn't say why",
+        "off for 24h 0m, battery 10% → 100%",
+        "awake for 1h 0m",
+    ]
+    // Asleep 6% in 6 hours; awake 40 + 24 + 8 in 5 hours with a reading at both ends.
+    assert drain(all, levels) == (.Some(10), .Some(144))
+    assert drained(.Some(10), .Some(144)) == "The battery loses 1.0% an hour asleep and 14% an hour awake."
+    assert drain([], []) == (.None, .None)
+}
+
+test "the battery empties while it's off" {
+    let s = Stretch { span: Span { start: MARCH, end: MARCH + 4 * HOUR }, what: .Off, from: .Some(at(0, 81)), to: .Some(at(4, 47)) }
+    assert s.words() == "off for 4h 0m, battery 81% → 47%: maybe on with another system"
+}
+
+test "a mysterious death" {
+    let death = Stretch { span: Span { start: MARCH, end: MARCH }, what: .Died { asleep: false, battery: false } }
+    assert death.words() == "died, the log doesn't say why"
+    // Back on within minutes, so the battery wasn't empty.
+    assert (Stretch { to: .Some(Level { at: MARCH + 5 * MINUTE, percent: 95, using: true }), ..death }).words() == "died with 95% battery left, the log doesn't say why"
+    assert (Stretch { to: .Some(at(9, 95)), ..death }).words() == "died, the log doesn't say why"
+    assert (Stretch { what: .Died { asleep: true, battery: false }, from: .Some(at(0, 20)), ..death }).words() == "fell asleep with 20% battery and never woke up, the log doesn't say why"
+}
+
+test "the level at any moment" {
+    let levels = [at(1, 80), at(3, 60)]
+    assert level_at(levels, MARCH) == .None
+    assert level_at(levels, MARCH + 2 * HOUR) == .Some(70)
+    assert level_at(levels, MARCH + 9 * HOUR) == .Some(60)
+    assert [bar(p) for p in [0i64, 14, 15, 50, 99, 100]] == ["▁", "▁", "▂", "▄", "▇", "▇"]
+}
+
+test "the battery view only has days with levels" {
+    provide { Utc } {
+        let k = Known { boots: week(), levels: [at(41, 80), at(49, 20)], now: NOON }
+        let v = look(k, 80, true)
+        assert v.days.len() == 2
+        let pen = Pen { palette: BLOOD, color: false, width: 80 }
+        let lines = pen.browser(v, mut Place { chosen: 0 }, 24, true)
+        assert lines[4].starts_with("Mon 02 Mar  ") && lines[4].contains("✖·····") && lines[4].ends_with("  ✖ 04:00 asleep")
+        assert lines[4].contains("▆") && lines[4].contains("▄")
+    }
+}

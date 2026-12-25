@@ -23,6 +23,17 @@ fn period(days: u64) -> str {
     if days == 21 { "in the last 3 weeks" } else if days == 1 { "today" } else { "in the last $days days" }
 }
 
+/// All we know about this computer's past, and when we looked.
+struct Known { boots: Vec<Boot>, levels: Vec<Level>, now: i64 }
+
+fn know() -> Known needs { std.sys.Clock, std.sys.Fs, Tools } fails { NoLog } {
+    let now = std.sys.Clock.wall().ns / 1000
+    let all = read_boots(now)?
+    let levels = read_levels(now)
+    blame(mut all, levels)
+    Known { boots: all, levels, now }
+}
+
 /// How often it died in that many days, and why: "Your laptop died 3 times in the last 3 weeks."
 /// and "The battery ran out 2 times, 1 is unexplained."
 fn deaths(all: [Boot], days: u64) -> (str, str) {
@@ -39,12 +50,21 @@ fn deaths(all: [Boot], days: u64) -> (str, str) {
     ("Your laptop died ${times(total)} ${period(days)}.", why)
 }
 
-fn look(all: [Boot], now: i64, width: u64) -> View needs { std.sys.Clock } {
+fn look(k: Known, width: u64, battery: bool) -> View needs { std.sys.Clock } {
     let cut = pieces(width)
-    let days = timeline(all, now, 21, cut)
-    let start = if days.is_empty() { now } else { days[0].span.start }
-    let (what, why) = deaths([b.clone() for b in all if b.span.end >= start], days.len())
-    View { days, story: story(all), what, why, cut, now }
+    let days = timeline(k.boots, k.now, 21, cut)
+    let told = story(k.boots)
+    charge(mut told, k.levels)
+    if battery {
+        let (asleep, awake) = drain(told, k.levels)
+        return View {
+            days: charged(days, k.levels), story: told, what: drained(asleep, awake), why: "Taller bars mean a fuller battery."
+            cut, now: k.now, battery
+        }
+    }
+    let start = if days.is_empty() { k.now } else { days[0].span.start }
+    let (what, why) = deaths([b.clone() for b in k.boots if b.span.end >= start], days.len())
+    View { days, story: told, what, why, cut, now: k.now, battery }
 }
 
 /// The columns and rows of the terminal we print to, or 80 by 24 if it's something else.
@@ -55,12 +75,12 @@ fn terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     if size is .Ok(s) && s.cols > 0 && s.rows > 0 { (s.cols.to_u64(), s.rows.to_u64()) } else { (80, 24) }
 }
 
-fn page(all: [Boot], now: i64) -> str needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+fn page(k: Known) -> str needs { std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
     let width = terminal_size().0
-    let v = look(all, now, width)
+    let v = look(k, width, false)
     let pen = Pen { palette: BLOOD, color: std.sys.Stdio.is_tty(1), width }
     let lines = pen.timeline(v, 0, v.days.len(), .None)
-    lines.push(pen.legend().ended())
+    lines.push(pen.legend(false).ended())
     "${std.text.join(lines, "\n")}\n"
 }
 
@@ -77,11 +97,8 @@ pub fn main() -> u8 needs {
     }
     match asked {
         .Show => {
-            let now = std.sys.Clock.wall().ns / 1000
-            let all = try { read_boots(now)? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
-            if std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) { browse(all, now)? } else {
-                std.sys.Stdio.write_out(page(all, now))?
-            }
+            let k = try { know()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
+            if std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) { browse(k)? } else { std.sys.Stdio.write_out(page(k))? }
         },
         .Help => std.sys.Stdio.write_out(usage())?,
         .Version => std.sys.Stdio.write_out("bledout $VERSION\n")?,

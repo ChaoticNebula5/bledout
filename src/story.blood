@@ -11,12 +11,12 @@ enum What {
     Died { asleep: bool, battery: bool },
 }
 
-/// `shut` says the lid was shut for most of it.
-@derive(Copy, Eq, Show)
-struct Stretch { span: Span, what: What, shut: bool = false }
+/// `shut` says the lid was shut for most of it, `from` and `to` are the battery's level before and after.
+@derive(Eq, Show)
+struct Stretch { span: Span, what: What, shut: bool = false, from: Option<Level> = .None, to: Option<Level> = .None }
 
 /// Adds a stretch that continues the last one, or a new one. Under a minute isn't worth a line.
-fn add(mut all: Vec<Stretch>, s: Stretch) {
+fn add(mut all: Vec<Stretch>, move s: Stretch) {
     if s.span.end - s.span.start < MINUTE { return }
     if all.len() > 0 {
         let last = all.len() - 1
@@ -26,7 +26,7 @@ fn add(mut all: Vec<Stretch>, s: Stretch) {
             return
         }
     }
-    all.push(s)
+    all.push(move s)
 }
 
 fn shut_during(b: Boot, span: Span) -> bool {
@@ -64,7 +64,7 @@ fn story(all: [Boot]) -> Vec<Stretch> {
 
 /// The part of the story that touches a day.
 fn Day.story(d: Day, all: [Stretch]) -> Vec<Stretch> {
-    [s for s in all if s.span.start < d.span.end && (s.span.end > d.span.start || s.span.start == d.span.start)]
+    [s.clone() for s in all if s.span.start < d.span.end && (s.span.end > d.span.start || s.span.start == d.span.start)]
 }
 
 /// The day worth looking at first: the last one with a death, or else today.
@@ -93,24 +93,45 @@ fn shorten(all: [Stretch], room: u64) -> Vec<Stretch> {
             shortest = .Some(i)
         }
         let .Some(i) = shortest else { break }
-        kept = [kept[k] for k in 0..kept.len() if k != i]
+        kept = [kept[k].clone() for k in 0..kept.len() if k != i]
     }
     kept
+}
+
+/// Why a computer died, if the battery didn't run out. A level read soon after it was back on also
+/// tells that the battery wasn't empty.
+fn Stretch.mystery(s: Stretch, asleep: bool) -> str {
+    let left: Option<i64> = .None
+    if s.to is .Some(l) && l.at - s.span.end < 15 * MINUTE { left = .Some(l.percent) }
+    if s.from is .Some(l) { left = .Some(l.percent) }
+    let how = match left {
+        .Some(p) => if asleep { "fell asleep with $p% battery and never woke up" } else { "died with $p% battery left" },
+        .None => if asleep { "never woke up" } else { "died" },
+    }
+    "$how, the log doesn't say why"
 }
 
 /// What happened, in words.
 fn Stretch.words(s: Stretch) -> str {
     let long = s.span.duration()
-    match s.what {
+    let told = match s.what {
         .Off => "off for $long",
         .Awake => "awake for $long",
         .Asleep => "asleep for $long${if s.shut { ", lid shut" } else { "" }}",
         .Restless(wakes) => "kept waking up, $wakes times${if s.shut { " with the lid shut" } else { "" }}",
-        .Died { asleep, battery } => {
-            let how = if asleep { "died in its sleep" } else { "died" }
-            if battery { "$how, the battery ran out" } else { "$how, and nothing in the log says why" }
-        },
+        .Died { asleep, battery: true } => return if asleep { "died in its sleep, the battery ran out" } else { "died, the battery ran out" },
+        .Died { asleep, .. } => return s.mystery(asleep),
     }
+    let .Some(from) = s.from else { return told }
+    let .Some(to) = s.to else { return told }
+    if from.percent == to.percent { return told }
+    told.push(", battery ${from.percent}% → ${to.percent}%")
+    // A computer that's off loses next to nothing.
+    let lost = from.percent - to.percent
+    if s.what is .Off && lost >= 5 && hourly(lost, s.span.end - s.span.start) is .Some(tenths) && tenths >= 30 {
+        told.push(": maybe on with another system")
+    }
+    told
 }
 
 /// "05:34", with the date if it's not on this day.

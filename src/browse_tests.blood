@@ -20,7 +20,7 @@ const NOON: i64 = MARCH + 60 * HOUR
 
 test "the story of a day" {
     provide { Utc } {
-        let v = look(week(), NOON, 80)
+        let v = look(Known { boots: week(), levels: [], now: NOON }, 80, false)
         let told = [["${d.when(s, NOON)}: ${s.words()}" for s in d.story(v.story)] for d in v.days]
         assert told.len() == 4
         assert told[1] == [
@@ -36,7 +36,7 @@ test "the story of a day" {
         ]
         assert told[3] == [
             "02 Mar 16:00 → 02:00: awake for 10h 0m",
-            "02:00: died, and nothing in the log says why",
+            "02:00: died, the log doesn't say why",
             "02:00 → 04:00: awake for 2h 0m",
             "04:00 → 05:00: asleep for 1h 0m",
             "05:00 → now: awake for 7h 0m",
@@ -67,11 +67,11 @@ test "a busy day keeps its death and its longest stretches" {
         let day = Day { date: std.time.civil_from_days(MARCH / 1_000_000 / DAY_SECONDS), span: Span { start: MARCH, end: MARCH + 24 * HOUR }, cells: [], deaths: [] }
         let narrow = (Pen { palette: BLOOD, color: false, width: 60 }).story(day, all, NOON, 4)
         assert narrow.len() == 5
-        assert narrow[3].contains("died in its sleep")
+        assert narrow[3].contains("never woke up")
         assert narrow[4] == "and 8 shorter ones"
         // Next to each other there's room for all.
         let wide = std.text.join((Pen { palette: BLOOD, color: false, width: 300 }).story(day, all, NOON, 4), "\n")
-        assert wide.contains("died in its sleep") && !wide.contains("shorter")
+        assert wide.contains("never woke up") && !wide.contains("shorter")
     }
 }
 
@@ -90,14 +90,14 @@ test "clipping text" {
 test "the picture fits any terminal, and the chosen day is always in sight" {
     provide { Utc } {
         for width in [1u64, 30, 52, 80, 104, 128, 171, 172, 300] {
-            let v = look(week(), NOON + 25 * 24 * HOUR, width)
+            let v = look(Known { boots: week(), levels: [], now: NOON + 25 * 24 * HOUR }, width, false)
             assert v.days.len() == 21
             let pen = Pen { palette: BLOOD, color: false, width }
             for rows in [1u64, 2, 12, 15, 24, 36, 80] {
                 let place = Place { chosen: 20 }
                 for chosen in [20u64, 0, 10, 20, 9] {
                     place.chosen = chosen
-                    let lines = pen.browser(v, mut place, rows)
+                    let lines = pen.browser(v, mut place, rows, true)
                     assert lines.len() <= rows
                     for line in lines { assert columns(line) <= width }
                     assert chosen >= place.top && chosen < place.top + share(rows, 21).0
@@ -110,8 +110,8 @@ test "the picture fits any terminal, and the chosen day is always in sight" {
 
 test "the terminal keeps its own background, and its colors afterwards" {
     provide { Utc } {
-        let v = look(week(), NOON, 80)
-        for line in (Pen { palette: BLOOD, color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30) {
+        let v = look(Known { boots: week(), levels: [], now: NOON }, 80, false)
+        for line in (Pen { palette: BLOOD, color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30, false) {
             assert !line.contains("[48;") && !line.contains(";48;")
             let codes = [c.clone() for c in line.split("\x1b[")]
             assert codes.len() == 1 || codes[codes.len() - 1].starts_with("0m")

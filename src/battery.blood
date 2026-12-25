@@ -1,0 +1,141 @@
+/// Battery levels, as remembered by UPower for about a week.
+namespace bledout
+
+/// The battery's level at a moment. `using` says it was running on battery.
+@derive(Copy, Eq, Show)
+struct Level { at: i64, percent: i64, using: bool }
+
+fn upower(args: [str]) -> Option<str> needs { Tools } {
+    // Without `--auto-start=no` asking would start UPower where it's installed but not in use.
+    let all: Vec<str> = ["--json=short", "--auto-start=no"]
+    for a in args { all.push(a.clone()) }
+    let answer = (try Tools.ask("busctl", all)).ok()?
+    .Some(answer.text.clone())
+}
+
+/// The batteries that power the computer itself, unlike those in a mouse or headset.
+fn batteries() -> Vec<str> needs { Tools } {
+    let found: Vec<str> = []
+    let .Some(devices) = upower(["call", "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower", "EnumerateDevices"]) else { return found }
+    for path in devices.split("\"") {
+        if !path.contains("/battery_") { continue }
+        let powers = upower(["get-property", "org.freedesktop.UPower", path.clone(), "org.freedesktop.UPower.Device", "PowerSupply"])
+        if powers is .Some(p) && p.contains("true") { found.push(path.clone()) }
+    }
+    found
+}
+
+/// One reading: `[seconds, percent, state]`. In state 2 the battery is in use, 0 is no reading.
+fn level(c: std.json.Cursor) -> Option<Level> fails { std.json.Bad } {
+    let state = c.index(2)?.as_i64()?
+    if state == 0 { return .None }
+    let percent = std.f64.round(c.index(1)?.as_f64()?).to_i64()
+    .Some(Level { at: c.index(0)?.as_i64()? * 1_000_000, percent, using: state == 2 })
+}
+
+fn levels(reply: str, now: i64) -> Vec<Level> fails { std.json.Bad } {
+    let found: Vec<Level> = []
+    let all = std.json.Cursor.new(reply).field("data")?.index(0)?
+    while all.next_elem()? is .Some(c) { if level(c)? is .Some(l) && l.at <= now { found.push(l) } }
+    found.sort_by_key { l => l.at }
+    found
+}
+
+/// Every level UPower remembers, oldest first. None without UPower, or with two batteries: then the
+/// level of one says little.
+fn read_levels(now: i64) -> Vec<Level> needs { Tools } {
+    let all = batteries()
+    if all.len() != 1 { return [] }
+    let .Some(reply) = upower(["call", "org.freedesktop.UPower", all[0].clone(), "org.freedesktop.UPower.Device", "GetHistory", "suu", "charge", "8640000", "100000"]) else { return [] }
+    // It answers with an error if there's no history.
+    try { levels(reply, now)? } catch { std.json.Bad { .. } => [] }
+}
+
+/// The last level in a stretch of time. There's a reading at every percent, so it's still about
+/// right at the end, unless the computer slept.
+fn last_in(levels: [Level], span: Span) -> Option<Level> {
+    let found: Option<Level> = .None
+    for l in levels { if l.at >= span.start && l.at <= span.end { found = .Some(l) } }
+    found
+}
+
+fn first_in(levels: [Level], span: Span) -> Option<Level> {
+    for l in levels { if l.at >= span.start && l.at <= span.end { return .Some(l) } }
+    .None
+}
+
+/// A boot that died with next to no battery left ran out of it, even if nothing warned.
+fn blame(mut all: Vec<Boot>, levels: [Level]) {
+    for i in 0..all.len() {
+        let .Died { asleep, battery: false } = all[i].how else { continue }
+        if last_in(levels, all[i].span) is .Some(l) && l.using && l.percent <= 5 { all[i].how = .Died { asleep, battery: true } }
+    }
+}
+
+/// Adds the battery level at the start and end of each stretch, where known.
+fn charge(mut all: Vec<Stretch>, levels: [Level]) {
+    // Readings around the moment of waking belong to the time awake.
+    let slack: i64 = 10_000_000
+    for i in 0..all.len() {
+        if all[i].what != .Awake { continue }
+        let span = Span { start: all[i].span.start - slack, end: all[i].span.end + slack }
+        all[i].from = first_in(levels, span)
+        all[i].to = last_in(levels, span)
+    }
+    let known: Option<Level> = .None
+    for i in 0..all.len() {
+        if all[i].what is .Awake { known = all[i].to; continue }
+        all[i].from = known
+        for j in i + 1..all.len() { if all[j].what is .Awake { all[i].to = all[j].from; break } }
+        // After another sleep, or with the computer off, the old level says nothing anymore.
+        if all[i].what is .Off | .Asleep | .Restless(_) { known = .None }
+    }
+}
+
+/// How many percent an hour the battery loses asleep and awake, in tenths. Only counts time on
+/// battery, and needs an hour of it.
+fn drain(all: [Stretch], levels: [Level]) -> (Option<i64>, Option<i64>) {
+    let lost: i64 = 0
+    let slept: i64 = 0
+    let used: i64 = 0
+    let ran: i64 = 0
+    for s in all {
+        if s.from is .Some(a) && s.to is .Some(b) && a.using && b.using && b.percent <= a.percent && (s.what is .Asleep | .Restless(_)) {
+            lost += a.percent - b.percent
+            slept += s.span.end - s.span.start
+        }
+        if s.what != .Awake { continue }
+        let last: Option<Level> = .None
+        for l in levels {
+            if l.at < s.span.start || l.at > s.span.end { continue }
+            if last is .Some(a) && a.using && l.using && l.percent <= a.percent { used += a.percent - l.percent; ran += l.at - a.at }
+            last = .Some(l)
+        }
+    }
+    (hourly(lost, slept), hourly(used, ran))
+}
+
+fn hourly(percent: i64, time: i64) -> Option<i64> {
+    if time < 60 * MINUTE { .None } else { .Some((percent * 600 * MINUTE + time / 2) / time) }
+}
+
+/// The level at any moment, judging by the readings before and after it.
+fn level_at(levels: [Level], at: i64) -> Option<i64> {
+    let before: Option<Level> = .None
+    for l in levels {
+        if l.at < at { before = .Some(l); continue }
+        let .Some(b) = before else { return .None }
+        return .Some(b.percent + (l.percent - b.percent) * (at - b.at) / (l.at - b.at))
+    }
+    if before is .Some(b) { .Some(b.percent) } else { .None }
+}
+
+/// "0.7%", or "14%" from ten on.
+fn percent(tenths: i64) -> str { if tenths < 100 { "${tenths / 10}.${tenths % 10}%" } else { "${(tenths + 5) / 10}%" } }
+
+fn drained(asleep: Option<i64>, awake: Option<i64>) -> str {
+    let parts: Vec<str> = []
+    if asleep is .Some(t) { parts.push("${percent(t)} an hour asleep") }
+    if awake is .Some(t) { parts.push("${percent(t)} an hour awake") }
+    if parts.is_empty() { "How full the battery was." } else { "The battery loses ${std.text.join(parts, " and ")}." }
+}
