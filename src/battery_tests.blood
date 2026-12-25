@@ -113,7 +113,7 @@ test "a sleep that empties the battery" {
 
 test "the battery empties while it's off" {
     let s = Stretch { span: Span { start: MARCH, end: MARCH + 4 * HOUR }, what: .Off, from: .Some(at(0, 81)), to: .Some(at(4, 47)) }
-    assert s.words() == "off for 4h 0m, battery 81% → 47%: maybe on with another system"
+    assert s.words() == "off for 4h 0m, battery 81% → 47%: another system?"
 }
 
 test "a mysterious death" {

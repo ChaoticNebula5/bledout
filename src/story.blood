@@ -149,7 +149,7 @@ fn Stretch.words(s: Stretch) -> str {
     // A computer that's off loses next to nothing.
     let lost = from.percent - to.percent
     if s.what is .Off && lost >= 5 && hourly(lost, s.span.end - s.span.start) is .Some(tenths) && tenths >= 30 {
-        told.push(": maybe on with another system")
+        told.push(": another system?")
     }
     told
 }
