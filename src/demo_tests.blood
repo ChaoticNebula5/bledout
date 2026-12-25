@@ -1,0 +1,29 @@
+namespace bledout
+
+layer Afternoon: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: (MARCH + 100 * HOUR) * 1000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { () }
+}
+
+test "the made-up weeks make sense" {
+    for i in 0..WEEKS.len - 1 {
+        let hours: u64 = 0
+        for run in WEEKS[i].split(" ") { hours += std.num.parse_u64(run[0..run.len() - 1])? }
+        assert hours == 48
+    }
+    provide { Afternoon } {
+        let k = made_up()
+        for b in k.boots {
+            assert b.span.start < b.span.end
+            for i in 0..b.sleeps.len() { assert b.sleeps[i].start < b.sleeps[i].end && (i == 0 || b.sleeps[i - 1].end <= b.sleeps[i].start) }
+        }
+        let plain = page(k, Pen { palette: palette(0, .None), color: false, width: 80 })
+        assert plain.starts_with("Your laptop died 3 times in the last 3 weeks.\nThe battery ran out twice, 1 is unexplained.\n")
+        assert !plain.contains("\x1b")
+        for line in plain.split("\n") { assert columns(line) <= 80 }
+        assert plain.contains("kept waking up") && plain.contains("never woke up") == false
+        assert plain.contains("% battery left, the log doesn't say why\n")
+    }
+}

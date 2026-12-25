@@ -3,9 +3,10 @@ namespace bledout
 test "arguments" {
     assert command(["--help"]) == .Some(.Help)
     assert command(["-V"]) == .Some(.Version)
-    assert command([]) == .Some(.Show)
+    assert command([]) == .Some(.Show(Options {}))
+    assert command(["--demo", "--plain"]) == .Some(.Show(Options { plain: true, demo: true }))
     assert command(["--nope"]) == .None
-    assert command(["--help", "--version"]) == .None
+    assert command(["--plain", "3"]) == .None
 }
 
 fn ended(how: End) -> Boot { Boot { id: "", span: Span { start: 0, end: 0 }, how, sleeps: [] } }
@@ -15,7 +16,7 @@ test "deaths in words" {
     let unknown: End = .Died { asleep: false, battery: false }
     assert deaths([ended(.Off), ended(.Running)], 1).0 == "Your laptop didn't die today."
     assert deaths([ended(empty)], 1) == ("Your laptop died once today.", "The battery ran out.")
-    assert deaths([ended(empty), ended(empty)], 5) == ("Your laptop died 2 times in the last 5 days.", "The battery ran out each time.")
+    assert deaths([ended(empty), ended(empty)], 5) == ("Your laptop died twice in the last 5 days.", "The battery ran out each time.")
     assert deaths([ended(unknown), ended(.Off)], 21) == ("Your laptop died once in the last 3 weeks.", "The cause is unknown.")
-    assert deaths([ended(empty), ended(unknown), ended(empty)], 21) == ("Your laptop died 3 times in the last 3 weeks.", "The battery ran out 2 times, 1 is unexplained.")
+    assert deaths([ended(empty), ended(unknown), ended(empty)], 21) == ("Your laptop died 3 times in the last 3 weeks.", "The battery ran out twice, 1 is unexplained.")
 }

@@ -76,7 +76,10 @@ fn pieces(width: u64) -> u64 {
 
 fn Pen.cells(pen: Pen, mut line: Line, d: Day) {
     let p = pen.palette
-    for i in 0..d.cells.len() {
+    let end = d.cells.len()
+    // Nothing follows on this line, so today can end now.
+    if d.deaths.is_empty() { while end > 0 && d.cells[end - 1] is .Blank { end -= 1 } }
+    for i in 0..end {
         let asleep = match d.cells[i] {
             .Blank => { pen.put(mut line, PLAIN, " "); continue },
             .Off => { pen.put(mut line, p.off, OFF); continue },
@@ -195,5 +198,19 @@ fn Pen.timeline(pen: Pen, v: View, from: u64, to: u64, chosen: Option<u64>) -> V
     for i in from..to { lines.push(pen.day(v.days[i], chosen == .Some(i)).ended()) }
     let below = v.days.len() - to
     lines.push(pen.words(DIM, if below > 0 { "↓ $below more" } else { "" }).ended())
+    lines
+}
+
+/// Every death, and every time it kept waking up: "✖ Fri 11 Dec 05:34  died, the battery ran out".
+fn Pen.troubles(pen: Pen, v: View) -> Vec<str> needs { std.sys.Clock } {
+    let lines: Vec<str> = []
+    for d in v.days {
+        for s in d.story(v.story) {
+            if s.span.start < d.span.start || !(s.what is .Died { .. } | .Restless(_)) { continue }
+            let line = Line {}
+            pen.stretch(mut line, s, "${d.name()} ${d.clock(s.span.start)}", LABEL + 10)
+            lines.push(line.ended())
+        }
+    }
     lines
 }

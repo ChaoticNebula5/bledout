@@ -3,21 +3,29 @@ namespace bledout
 
 const VERSION: str = "0.1.0"
 
+/// `plain` prints the timeline without colors, `demo` uses made-up history.
 @derive(Copy, Eq, Show)
-enum Command { Show, Help, Version }
+struct Options { plain: bool = false, demo: bool = false }
+
+@derive(Copy, Eq, Show)
+enum Command { Show(Options), Help, Version }
 
 /// What the arguments ask for, or `.None` if they make no sense.
 fn command(args: [str]) -> Option<Command> {
-    if args.len == 0 { return .Some(.Show) }
-    if args.len > 1 { return .None }
-    match args[0] {
-        "-h" | "--help" => .Some(.Help),
-        "-V" | "--version" => .Some(.Version),
-        _ => .None,
+    let o = Options {}
+    for a in args {
+        match a {
+            "--plain" => o.plain = true,
+            "--demo" => o.demo = true,
+            "-h" | "--help" => return .Some(.Help),
+            "-V" | "--version" => return .Some(.Version),
+            _ => return .None,
+        }
     }
+    .Some(.Show(o))
 }
 
-fn times(n: u64) -> str { if n == 1 { "once" } else { "$n times" } }
+fn times(n: u64) -> str { if n == 1 { "once" } else if n == 2 { "twice" } else { "$n times" } }
 
 fn period(days: u64) -> str {
     if days == 21 { "in the last 3 weeks" } else if days == 1 { "today" } else { "in the last $days days" }
@@ -35,7 +43,7 @@ fn know() -> Known needs { std.sys.Clock, std.sys.Fs, Tools } fails { NoLog } {
 }
 
 /// How often it died in that many days, and why: "Your laptop died 3 times in the last 3 weeks."
-/// and "The battery ran out 2 times, 1 is unexplained."
+/// and "The battery ran out twice, 1 is unexplained."
 fn deaths(all: [Boot], days: u64) -> (str, str) {
     let battery: u64 = 0
     let unknown: u64 = 0
@@ -75,33 +83,49 @@ fn terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     if size is .Ok(s) && s.cols > 0 && s.rows > 0 { (s.cols.to_u64(), s.rows.to_u64()) } else { (80, 24) }
 }
 
-fn page(k: Known) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
-    let width = terminal_size().0
-    let v = look(k, width, false)
-    let pen = Pen { palette: palette(saved_theme(), colors()), color: std.sys.Stdio.is_tty(1), width }
+/// The timeline to print all at once, and what went wrong and when.
+fn page(k: Known, pen: Pen) -> str needs { std.sys.Clock } {
+    let v = look(k, pen.width, false)
     let lines = pen.timeline(v, 0, v.days.len(), .None)
     lines.push(pen.legend(false).ended())
+    let wrong = pen.troubles(v)
+    if !wrong.is_empty() { lines.push("") }
+    for line in wrong { lines.push(line.clone()) }
     "${std.text.join(lines, "\n")}\n"
 }
 
-fn usage() -> str {
-    "Usage: bledout [--help | --version]\n\nPick a day with the arrow keys and press q to quit. Redirected output only prints the timeline.\n"
+const USAGE: str = """
+    Shows when your laptop was awake, asleep or off, and when and why it died.
+
+    Usage: bledout [--plain] [--demo]
+
+      --plain    print the timeline without colors, to paste somewhere
+      --demo     use made-up history instead of your own
+      --help     print this
+      --version  print the version
+
+    Keys: ↑ ↓ to pick a day, b for the battery, t for another theme, q to quit.
+    """
+
+fn run(o: Options) -> u8 needs {
+    std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty, Tools
+} fails { std.sys.IoError } {
+    let known = if o.demo { made_up() } else { try { know()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } } }
+    let screen = std.sys.Stdio.is_tty(1)
+    if !o.plain && screen && std.sys.Stdio.is_tty(0) { browse(known)?; return 0 }
+    let color = screen && !o.plain
+    let pen = Pen { palette: palette(saved_theme(), colors()), color, width: if color { terminal_size().0 } else { 80 } }
+    std.sys.Stdio.write_out(page(known, pen))?
+    0
 }
 
 pub fn main() -> u8 needs {
     std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty, Tools
 } fails { std.sys.IoError } {
-    let .Some(asked) = command(std.os.args()) else {
-        std.sys.Stdio.eprintln(usage().trim())
-        return 2
+    match command(std.os.args()) {
+        .Some(.Show(o)) => run(o)?,
+        .Some(.Help) => { std.sys.Stdio.write_out("$USAGE\n")?; 0 },
+        .Some(.Version) => { std.sys.Stdio.write_out("bledout $VERSION\n")?; 0 },
+        .None => { std.sys.Stdio.eprintln(USAGE); 2 },
     }
-    match asked {
-        .Show => {
-            let k = try { know()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } }
-            if std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) { browse(k)? } else { std.sys.Stdio.write_out(page(k))? }
-        },
-        .Help => std.sys.Stdio.write_out(usage())?,
-        .Version => std.sys.Stdio.write_out("bledout $VERSION\n")?,
-    }
-    0
 }

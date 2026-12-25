@@ -1,0 +1,96 @@
+/// Made-up history, to try bledout without a systemd log or to show it without showing your life.
+namespace bledout
+
+/// Three weeks up to today, in half hours: `a` awake, `A` awake and charging, `s` asleep, `r` asleep
+/// but waking up all the time, `.` off. At `X` the battery runs out, at `x` it dies for no reason.
+const WEEKS: [str; 21] = [
+    "18. 4A 8a 2s 6a 4s 5A 1s",
+    "15s 3A 8a 2s 8a 3s 7A 2s",
+    "16s 4A 6a 22.",
+    "48.",
+    "20. 6A 6a 2s 5a 3s 4A 2s",
+    "14s 4A 7a 1s 9a 4s 6A 3s",
+    "15s 2A 10a 3s 5a 1X 12.",
+    "16. 5A 6a 2s 7a 4s 6A 2s",
+    "15s 4A 6a 2s 8a 4s 7A 2s",
+    "17s 6A 9a 2s 6a 2s 5A 1s",
+    "13s 4A 8a 3s 6a 14.",
+    "48.",
+    "22. 6A 8a 2s 4a 2s 3A 1s",
+    "15s 3A 7a 2s 5a 16r",
+    "7r 1X 12. 6A 7a 3s 6a 1s 4A 1s",
+    "15s 4A 6a 2s 8a 4s 7A 2s",
+    "16s 6A 7a 1s 3a 1x 1. 4A 4a 3s 2a",
+    "16s 4A 6a 2s 8a 4s 6A 2s",
+    "48s",
+    "19s 3A 6a 2s 6a 3s 7A 2s",
+    "15s 4A 6a 2s 8a",
+]
+
+fn half_hours() -> Vec<u8> {
+    let all: Vec<u8> = []
+    for day in WEEKS {
+        for run in day.split(" ") {
+            let last = run.len() - 1
+            for _ in 0..std.num.parse_u64(run[0..last]) ?? 0 { all.push(run.byte(last)) }
+        }
+    }
+    all
+}
+
+/// Tenths of a percent the battery gains or loses in half an hour.
+fn gain(state: u8) -> i64 { match state { 'a' => -60, 'A' => 220, 's' => -5, 'r' => -12, _ => 0 } }
+
+fn made_up() -> Known needs { std.sys.Clock } {
+    let states = half_hours()
+    let today = std.time.days_from_civil(here(std.sys.Clock.wall().ns / 1000).date)
+    let first = moment((today - WEEKS.len.to_i64() + 1) * DAY_SECONDS)
+    let boots: Vec<Boot> = []
+    let levels: Vec<Level> = []
+    let charge: i64 = 700
+    let on = false
+    let before: u8 = '.'
+    let at = first
+    for i in 0..states.len() + 1 {
+        // Nobody shuts a lid on the hour.
+        at = first + i.to_i64() * 30 * MINUTE + (i.to_i64() * 5 % 11 - 5) * MINUTE
+        if on {
+            let last = boots.len() - 1
+            boots[last].span.end = at
+            if before == 's' || before == 'r' {
+                let sleep = boots[last].sleeps.len() - 1
+                boots[last].sleeps[sleep].end = at
+                boots[last].shut[boots[last].shut.len() - 1].end = at
+            }
+            charge = std.num.clamp(charge + gain(before), 10, 1000)
+            if i + 7 * 48 >= states.len() { levels.push(Level { at, percent: charge / 10, using: before != 'A' }) }
+        }
+        if i == states.len() { break }
+        let state = states[i]
+        if on && (state == '.' || state == 'x' || state == 'X') {
+            let asleep = before == 's' || before == 'r'
+            boots[boots.len() - 1].how = if state == '.' { .Off } else { .Died { asleep, battery: state == 'X' } }
+            on = false
+        } else if !on && gain(state) != 0 {
+            boots.push(Boot { id: "", span: Span { start: at, end: at }, how: .Running, sleeps: [] })
+            on = true
+        }
+        if on && (state == 's' || state == 'r') {
+            let last = boots.len() - 1
+            if before != state {
+                boots[last].sleeps.push(Span { start: at, end: at })
+                boots[last].shut.push(Span { start: at, end: at })
+            }
+            // Waking up every ten minutes.
+            if state == 'r' {
+                for n in 1..3i64 {
+                    let sleep = boots[last].sleeps.len() - 1
+                    boots[last].sleeps[sleep].end = at + n * 10 * MINUTE
+                    boots[last].sleeps.push(Span { start: at + n * 10 * MINUTE + 5_000_000, end: at })
+                }
+            }
+        }
+        before = state
+    }
+    Known { boots, levels, now: at }
+}
