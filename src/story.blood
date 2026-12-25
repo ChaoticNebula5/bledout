@@ -1,6 +1,17 @@
 /// Tells what happened on a day, as a short list.
 namespace bledout
 
+/// What a computer was doing when it died.
+@derive(Copy, Eq, Show)
+enum Moment {
+    Asleep,
+    /// Awake for less than a minute, after sleep or after being switched on. Not to the second: the
+    /// last things written to the log may be lost.
+    Waking,
+    Starting,
+    Awake,
+}
+
 @derive(Copy, Eq, Show)
 enum What {
     Off,
@@ -8,7 +19,7 @@ enum What {
     Asleep,
     /// Asleep, but it woke up this many times.
     Restless(u64),
-    Died { asleep: bool, battery: bool },
+    Died { moment: Moment, battery: bool },
 }
 
 /// `shut` says the lid was shut for most of it, `from` and `to` are the battery's level before and after.
@@ -56,7 +67,8 @@ fn story(all: [Boot]) -> Vec<Stretch> {
         }
         add(mut found, Stretch { span: Span { start: edge, end: b.span.end }, what: .Awake })
         if b.how is .Died { asleep, battery } {
-            found.push(Stretch { span: Span { start: b.span.end, end: b.span.end }, what: .Died { asleep, battery } })
+            let moment: Moment = if asleep { .Asleep } else if b.span.end - edge >= MINUTE { .Awake } else if b.sleeps.is_empty() { .Starting } else { .Waking }
+            found.push(Stretch { span: Span { start: b.span.end, end: b.span.end }, what: .Died { moment, battery } })
         }
     }
     found
@@ -98,17 +110,20 @@ fn shorten(all: [Stretch], room: u64) -> Vec<Stretch> {
     kept
 }
 
-/// Why a computer died, if the battery didn't run out. A level read soon after it was back on also
-/// tells that the battery wasn't empty.
-fn Stretch.mystery(s: Stretch, asleep: bool) -> str {
+/// A death that nothing explains. A level read soon after it was back on also tells how full the
+/// battery was.
+fn Stretch.mystery(s: Stretch, moment: Moment) -> str {
     let left: Option<i64> = .None
     if s.to is .Some(l) && l.at - s.span.end < 15 * MINUTE { left = .Some(l.percent) }
     if s.from is .Some(l) { left = .Some(l.percent) }
-    let how = match left {
-        .Some(p) => if asleep { "fell asleep with $p% battery and never woke up" } else { "died with $p% battery left" },
-        .None => if asleep { "never woke up" } else { "died" },
+    let level = if left is .Some(p) { " at $p% battery" } else { "" }
+    let how = match moment {
+        .Asleep => if left.is_some() { "fell asleep$level and never woke up" } else { "never woke up" },
+        .Waking => "died right after waking up$level",
+        .Starting => "died right after starting up$level",
+        .Awake => "died$level",
     }
-    "$how, the log doesn't say why"
+    "$how, cause unknown"
 }
 
 /// What happened, in words.
@@ -119,8 +134,13 @@ fn Stretch.words(s: Stretch) -> str {
         .Awake => "awake for $long",
         .Asleep => "asleep for $long${if s.shut { ", lid shut" } else { "" }}",
         .Restless(wakes) => "kept waking up, $wakes times${if s.shut { " with the lid shut" } else { "" }}",
-        .Died { asleep, battery: true } => return if asleep { "died in its sleep, the battery ran out" } else { "died, the battery ran out" },
-        .Died { asleep, .. } => return s.mystery(asleep),
+        .Died { moment, battery: false } => return s.mystery(moment),
+        .Died { moment, .. } => return match moment {
+            .Asleep => "died in its sleep, the battery ran out",
+            .Waking => "died right after waking up, the battery ran out",
+            .Starting => "died right after starting up, the battery ran out",
+            .Awake => "died, the battery ran out",
+        },
     }
     let .Some(from) = s.from else { return told }
     let .Some(to) = s.to else { return told }

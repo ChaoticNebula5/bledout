@@ -24,6 +24,6 @@ test "the made-up weeks make sense" {
         assert !plain.contains("\x1b")
         for line in plain.split("\n") { assert columns(line) <= 80 }
         assert plain.contains("kept waking up") && plain.contains("never woke up") == false
-        assert plain.contains("% battery left, the log doesn't say why\n")
+        assert plain.contains("% battery, cause unknown\n")
     }
 }

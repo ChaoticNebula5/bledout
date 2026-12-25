@@ -36,7 +36,7 @@ test "the story of a day" {
         ]
         assert told[3] == [
             "02 Mar 16:00 → 02:00: awake for 10h 0m",
-            "02:00: died, the log doesn't say why",
+            "02:00: died, cause unknown",
             "02:00 → 04:00: awake for 2h 0m",
             "04:00 → 05:00: asleep for 1h 0m",
             "05:00 → now: awake for 7h 0m",
@@ -61,7 +61,7 @@ test "a busy day keeps its death and its longest stretches" {
             let start = MARCH + i * HOUR
             all.push(Stretch { span: Span { start, end: start + (i + 2) * MINUTE }, what: .Asleep })
         }
-        all.push(Stretch { span: Span { start: MARCH + 12 * HOUR, end: MARCH + 12 * HOUR }, what: .Died { asleep: true, battery: false } })
+        all.push(Stretch { span: Span { start: MARCH + 12 * HOUR, end: MARCH + 12 * HOUR }, what: .Died { moment: .Asleep, battery: false } })
         let kept = shorten(all, 3)
         assert [k.span.start for k in kept] == [MARCH + 8 * HOUR, MARCH + 9 * HOUR, MARCH + 12 * HOUR]
         let day = Day { date: std.time.civil_from_days(MARCH / 1_000_000 / DAY_SECONDS), span: Span { start: MARCH, end: MARCH + 24 * HOUR }, cells: [], deaths: [] }

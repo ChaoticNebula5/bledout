@@ -57,7 +57,7 @@ test "what each stretch took from the battery" {
         "awake for 2h 0m, battery 44% → 20%",
         "off for 4h 0m, battery 20% → 18%",
         "awake for 2h 0m, battery 18% → 10%",
-        "died with 10% battery left, the log doesn't say why",
+        "died at 10% battery, cause unknown",
         "off for 24h 0m, battery 10% → 100%",
         "awake for 1h 0m",
     ]
@@ -94,12 +94,35 @@ test "the battery empties while it's off" {
 }
 
 test "a mysterious death" {
-    let death = Stretch { span: Span { start: MARCH, end: MARCH }, what: .Died { asleep: false, battery: false } }
-    assert death.words() == "died, the log doesn't say why"
+    let death = Stretch { span: Span { start: MARCH, end: MARCH }, what: .Died { moment: .Awake, battery: false } }
+    assert death.words() == "died, cause unknown"
     // Back on within minutes, so the battery wasn't empty.
-    assert (Stretch { to: .Some(Level { at: MARCH + 5 * MINUTE, percent: 95, using: true }), ..death }).words() == "died with 95% battery left, the log doesn't say why"
-    assert (Stretch { to: .Some(at(9, 95)), ..death }).words() == "died, the log doesn't say why"
-    assert (Stretch { what: .Died { asleep: true, battery: false }, from: .Some(at(0, 20)), ..death }).words() == "fell asleep with 20% battery and never woke up, the log doesn't say why"
+    assert (Stretch { to: .Some(Level { at: MARCH + 5 * MINUTE, percent: 95, using: true }), ..death }).words() == "died at 95% battery, cause unknown"
+    assert (Stretch { to: .Some(at(9, 95)), ..death }).words() == "died, cause unknown"
+    let asleep = Stretch { what: .Died { moment: .Asleep, battery: false }, ..death }
+    assert asleep.words() == "never woke up, cause unknown"
+    assert (Stretch { from: .Some(at(0, 20)), ..asleep }).words() == "fell asleep at 20% battery and never woke up, cause unknown"
+}
+
+test "dying right after waking or starting up" {
+    let minute = MARCH + 5 * HOUR + MINUTE
+    let slept = [Span { start: MARCH + HOUR, end: MARCH + 5 * HOUR }]
+    for (end, start, sleeps, words) in [
+        (minute - 1, MARCH, slept.to_vec(), "died right after waking up, cause unknown"),
+        (minute, MARCH, slept.to_vec(), "died, cause unknown"),
+        (minute - 1, MARCH + 5 * HOUR, [], "died right after starting up, cause unknown"),
+        (minute, MARCH + 5 * HOUR, [], "died, cause unknown"),
+    ] {
+        let all = story([on(start, end, .Died { asleep: false, battery: false }, sleeps)])
+        assert all[all.len() - 1].words() == words
+    }
+    // However it's put, it fits next to the date on 80 columns.
+    for moment in [Moment.Asleep, .Waking, .Starting, .Awake] {
+        for battery in [true, false] {
+            let death = Stretch { span: Span { start: MARCH, end: MARCH }, what: .Died { moment, battery }, from: .Some(at(0, 100)) }
+            assert columns(death.words()) <= 80 - LABEL - 10
+        }
+    }
 }
 
 test "the level at any moment" {
