@@ -1,5 +1,7 @@
 # bledout
 
+[![BloodPkg](https://bloodpkg.org/badge/chaoticnebula5/bledout.svg)](https://bloodpkg.org/pkg/chaoticnebula5/bledout/)
+
 Find out why your laptop bled out overnight.
 
 Your laptop was at 60% when you shut the lid, and dead in the morning. bledout reads the logs that Linux already keeps and draws the last three weeks: when the laptop was awake, asleep or off, when it died, and what the battery was doing. It's a single command, written in [Blood](https://github.com/anomalyco/blood).
