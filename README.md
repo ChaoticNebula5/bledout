@@ -42,7 +42,7 @@ sudo zypper install --allow-unsigned-rpm https://github.com/ChaoticNebula5/bledo
 sudo curl -fLo /usr/local/bin/bledout https://github.com/ChaoticNebula5/bledout/releases/latest/download/bledout-$(uname -m) && sudo chmod +x /usr/local/bin/bledout
 ```
 
-Then run `bledout`, or `bledout --demo` to look around with made-up history. To update, run the same line again. To uninstall, remove `bledout` with your package manager, or delete `/usr/local/bin/bledout`.
+Then run `bledout`, or `bledout --demo` to look around with made-up history. To update, run `bledout --update`. To uninstall, remove `bledout` with your package manager, or delete `/usr/local/bin/bledout`.
 
 If bledout says that you aren't allowed to read the system log, run the command it prints, then log out and back in.
 
@@ -93,6 +93,7 @@ This puts bledout in `~/.local/bin`. If [Blood](https://github.com/anomalyco/blo
 ```sh
 bledout --plain   # no colors, and a list of what went wrong, to paste somewhere
 bledout --demo    # made-up history, for screenshots
+bledout --update  # get the newest version, the way you installed this one
 ```
 
 Each row is a day. A tall bar means awake, a half bar asleep, dots mean off, and ✖ is where it died. The wider your terminal, the more detail you get, from an hour per character down to ten minutes. Stripes mean that it kept waking up, like a laptop in a bag that won't stay asleep.
@@ -111,7 +112,9 @@ In the battery view, the height of a bar is how full the battery was. The lines 
 | "Right after waking up" or "starting up" | The journal ends less than a minute later |
 | Battery levels | [UPower](https://upower.freedesktop.org/), which most desktops use |
 
-bledout only reads. It never connects to the internet, and the only file it writes is `~/.config/bledout/theme`, when you pick another theme.
+bledout only reads, and what it finds never leaves your laptop. It connects to the internet when you run `bledout --update`, to ask GitHub for the newest version. That also asks you once whether bledout should tell you about new versions. If you say yes, it asks GitHub once a day, when you run it. To change your mind, delete `~/.config/bledout/news` and run `bledout --update` again.
+
+The only files it writes are your answer and your theme in `~/.config/bledout`, and the newest version in `~/.cache/bledout`.
 
 ## What it can't know
 
