@@ -129,9 +129,12 @@ jobs:
             gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.conclusion == "failure") | "\(.id) \(.name)"' |
               while read -r id name; do
                 printf '\n**%s**\n\n~~~\n' "$name"
-                # Without the time in front of each line and the colors, up to the first error.
-                gh api "repos/$GH_REPO/actions/jobs/$id/logs" |
-                  sed -e 's/^[^ ]*Z //' -e 's/\x1b\[[0-9;]*m//g' -e '/^##\[error\]/q' | tail -n 40 | cut -c 1-500
+                # What the failed step printed, without times, colors and progress bars. `gh api` can't do
+                # this, because it refuses to print colors.
+                curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/jobs/$id/logs" |
+                  sed -e 's/^[^ ]*Z //' -e 's/\x1b\[[0-9;]*m//g' |
+                  awk '/^##\[error\]/ { exit } /^##\[endgroup\]/ { n = 0; next } !/^[-#=O ]*[0-9.]*%?\r?$/ { line[n++] = $0 }
+                    END { for (i = n > 40 ? n - 40 : 0; i < n; i++) print substr(line[i], 1, 500) }'
                 echo "~~~"
               done
           } > body.md
