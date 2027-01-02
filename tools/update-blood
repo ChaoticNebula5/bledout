@@ -1,0 +1,24 @@
+#!/bin/sh
+# Makes bledout ask for the newest Blood, if it isn't yet: the version in package.blood and the
+# checksums in tools/get-blood. Needs gh: https://cli.github.com
+set -eu
+cd "$(dirname "$0")/.."
+
+release=$(gh api repos/anomalyco/blood/releases/latest \
+    --jq '.tag_name, (.assets[] | select(.name | test("^blood-[0-9.]+-linux-(x86_64|arm64)[.]tar[.]gz$")) | .name + " " + .digest)')
+newest=$(echo "$release" | sed -n '1s/^v\([0-9]*[.][0-9]*[.][0-9]*\)$/\1/p')
+[ -n "$newest" ] || { echo "The newest release isn't a version of Blood: $release" >&2; exit 1; }
+
+now=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
+if [ "$(printf '%s\n' "$now" "$newest" | sort -V | tail -n 1)" = "$now" ]; then
+    echo "bledout already uses Blood $now." >&2
+    exit
+fi
+
+sed -i "s/toolchain: \"$now\"/toolchain: \"$newest\"/" package.blood
+for platform in x86_64 arm64; do
+    sha256=$(echo "$release" | sed -n "s/^blood-$newest-linux-$platform[.]tar[.]gz sha256:\([0-9a-f]\{64\}\)$/\1/p")
+    [ -n "$sha256" ] || { echo "Blood $newest has no checksum for $platform." >&2; exit 1; }
+    sed -i "s/platform=$platform sha256=[0-9a-f]*/platform=$platform sha256=$sha256/" tools/get-blood
+done
+echo "$newest"

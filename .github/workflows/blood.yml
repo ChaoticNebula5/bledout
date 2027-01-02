@@ -1,0 +1,138 @@
+name: Update Blood
+
+# Blood releases often, and refuses packages that ask for an older version. This moves bledout to the
+# newest one if everything still works, and opens an issue if it doesn't.
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-blood
+
+jobs:
+  look:
+    name: Look for a new Blood
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      patch: ${{ steps.look.outputs.patch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tools/update-blood)
+          {
+            echo "version=$version"
+            echo "patch<<END-OF-PATCH"
+            git diff
+            echo "END-OF-PATCH"
+          } >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Try it
+    needs: look
+    if: needs.look.outputs.version
+    uses: ./.github/workflows/ci.yml
+    with:
+      patch: ${{ needs.look.outputs.patch }}
+
+  compare:
+    name: Compare what it prints
+    needs: look
+    if: needs.look.outputs.version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang
+      - name: Build with the old Blood
+        run: |
+          tools/get-blood
+          .tools/blood build -o before
+      - name: Build with the new Blood
+        env:
+          PATCH: ${{ needs.look.outputs.patch }}
+        run: |
+          echo "$PATCH" | git apply
+          rm -rf .tools
+          tools/get-blood
+          .tools/blood build -o after
+      - name: Compare
+        run: |
+          ./before --demo --plain > before.txt
+          ./after --demo --plain > after.txt
+          diff before.txt after.txt
+
+  push:
+    name: Push it
+    needs: [look, check, compare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Push it
+        env:
+          VERSION: ${{ needs.look.outputs.version }}
+          PATCH: ${{ needs.look.outputs.patch }}
+          EMAIL: ${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com
+        run: |
+          echo "$PATCH" | git apply
+          git config user.name "Dhruv Srivastava"
+          git config user.email "$EMAIL"
+          git commit -am "build: update to Blood $VERSION"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+      - name: Close issues about versions that didn't work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.look.outputs.version }}
+        run: |
+          gh issue list --author app/github-actions --json number --jq '.[].number' |
+            xargs -r -I{} gh issue close {} --comment "It works with Blood $VERSION."
+
+  report:
+    name: Open an issue
+    needs: [look, check, compare]
+    if: failure() && needs.look.outputs.version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          TITLE: bledout doesn't work with Blood ${{ needs.look.outputs.version }}
+        run: |
+          # One issue per version is enough, even if it stays broken for days.
+          if gh issue list --state all --limit 200 --json title --jq '.[].title' | grep -qxF "$TITLE"; then exit; fi
+          {
+            echo "bledout stays on the version it has. This is what went wrong, with the rest in [the log]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$RUN)."
+            gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.conclusion == "failure") | "\(.id) \(.name)"' |
+              while read -r id name; do
+                printf '\n**%s**\n\n~~~\n' "$name"
+                # Without the time in front of each line and the colors, up to the first error.
+                gh api "repos/$GH_REPO/actions/jobs/$id/logs" |
+                  sed -e 's/^[^ ]*Z //' -e 's/\x1b\[[0-9;]*m//g' -e '/^##\[error\]/q' | tail -n 40 | cut -c 1-500
+                echo "~~~"
+              done
+          } > body.md
+          gh issue create --title "$TITLE" --body-file body.md --assignee "$GITHUB_REPOSITORY_OWNER"
