@@ -125,6 +125,17 @@ The only files it writes are your answer and your theme in `~/.config/bledout`, 
 
 It has only been used on one laptop so far, with Fedora. The packages were also tried on Ubuntu, Debian, Arch and openSUSE, but only with made-up history. If yours shows something odd, please open an issue with the output of `bledout --plain`.
 
+## What's next
+
+These are ideas, roughly in this order, not promises: some depend on how much Linux writes down before a crash. If you're missing one of them, or something else, please [open an issue](https://github.com/ChaoticNebula5/bledout/issues).
+
+1. **Why it died:** errors from just before, like a graphics driver crash or overheating, and whether the deaths began with a new kernel.
+2. **What woke it up:** the mouse, the lid or the network, and not only how often.
+3. **More than three weeks:** whole months, to see whether a fix worked.
+4. **Fedora COPR and the AUR,** so that bledout updates along with everything else.
+
+It stays a single command. It won't run in the background or change your settings.
+
 ## Develop
 
 ```sh
