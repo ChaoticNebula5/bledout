@@ -42,7 +42,7 @@ fn newest_version() -> Option<str> needs { Tools } {
 const LATER: str = """
     (
         mkdir -p "$$2" && touch "$$2/newest" || exit
-        answer=$$($LOOKUP)
+        answer=$$(exec 2>&1; $LOOKUP)
         case $$answer in */releases/tag/v*) echo "$$answer" > "$$2/newest" ;; esac
     ) > /dev/null 2>&1 < /dev/null &
     """
