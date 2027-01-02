@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The new version, like 0.2.0
+        required: true
+      notes:
+        description: What's new, in a sentence or two
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  prepare:
+    name: Change the version
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      patch: ${{ steps.change.outputs.patch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: change
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          tools/set-version "$VERSION"
+          {
+            echo "patch<<END-OF-PATCH"
+            git diff
+            echo "END-OF-PATCH"
+          } >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Build it
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      patch: ${{ needs.prepare.outputs.patch }}
+
+  publish:
+    name: Publish it
+    needs: [prepare, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Make sure it says the right version
+        working-directory: dist
+        run: |
+          chmod +x bledout-x86_64
+          test "$(./bledout-x86_64 --version)" = "bledout $VERSION"
+          sha256sum bledout-* > SHA256SUMS
+      - name: Push the version and its tag
+        env:
+          PATCH: ${{ needs.prepare.outputs.patch }}
+          EMAIL: ${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com
+        run: |
+          echo "$PATCH" | git apply
+          git config user.name "Dhruv Srivastava"
+          git config user.email "$EMAIL"
+          git commit -am "release: $VERSION"
+          git tag -a "v$VERSION" -m "bledout $VERSION"
+          git push --atomic origin "HEAD:$GITHUB_REF_NAME" "v$VERSION"
+      - name: Publish
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: gh release create "v$VERSION" --verify-tag --title "bledout $VERSION" --notes "$NOTES" --generate-notes bledout-* SHA256SUMS

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Gives bledout the version $1, which has to be newer than the one it has.
+set -eu
+cd "$(dirname "$0")/.."
+
+echo "$1" | grep -qx '[0-9][0-9]*[.][0-9][0-9]*[.][0-9][0-9]*' || { echo "\"$1\" isn't a version like 0.2.0." >&2; exit 1; }
+now=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
+[ -n "$now" ] || { echo "There's no version in package.blood." >&2; exit 1; }
+if [ "$(printf '%s\n' "$now" "$1" | sort -V | tail -n 1)" = "$now" ]; then
+    echo "$1 isn't newer than $now." >&2
+    exit 1
+fi
+
+sed -i "s/^    version: \"$now\"/    version: \"$1\"/" package.blood
+sed -i "s/^const VERSION: str = \"$now\"/const VERSION: str = \"$1\"/" src/main.blood
+grep -q "version: \"$1\"" package.blood && grep -q "VERSION: str = \"$1\"" src/main.blood

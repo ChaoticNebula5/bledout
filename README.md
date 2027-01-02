@@ -129,7 +129,7 @@ just check   # typecheck, lint and test
 just run
 ```
 
-Pushing a tag like `v0.1.0` builds the packages and publishes them as a release.
+To publish a release, press "Run workflow" on the page of the [Release](https://github.com/ChaoticNebula5/bledout/actions/workflows/release.yml) workflow and type the new version. Another [workflow](https://github.com/ChaoticNebula5/bledout/actions/workflows/blood.yml) moves bledout to the newest Blood every morning, or opens an issue if something breaks.
 
 The tests use made-up logs, so they don't need systemd or a battery. `NO_COLOR` is respected, and terminals with fewer colors get the nearest ones.
 
