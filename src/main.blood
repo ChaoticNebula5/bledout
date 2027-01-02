@@ -1,7 +1,7 @@
 /// Shows when your laptop slept, and when it died.
 namespace bledout
 
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.2.0"
 
 /// `plain` prints the timeline without colors, `demo` uses made-up history.
 @derive(Copy, Eq, Show)
