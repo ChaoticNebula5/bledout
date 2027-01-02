@@ -62,7 +62,7 @@ sudo journalctl --flush
 <details>
 <summary>Build it yourself</summary>
 
-You need git, [just](https://just.systems/) and Clang 16 or newer:
+You need git, [just](https://just.systems/) and Clang 16 or newer (18 on ARM):
 
 | | |
 | --- | --- |

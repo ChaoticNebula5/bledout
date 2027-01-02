@@ -87,7 +87,7 @@ fn look(k: Known, width: u64, battery: bool) -> View needs { std.sys.Clock } {
 }
 
 /// The columns and rows of the terminal we print to, or 80 by 24 if it's something else.
-fn terminal_size() -> (u64, u64) needs { std.sys.Tty } {
+fn terminal_size() -> (u64, u64) needs { std.os.Libc, std.sys.Tty } {
     let fd = std.os.from_raw(1)
     let size = try std.sys.Tty.winsize(fd)
     let _ = std.os.into_raw(move fd)
