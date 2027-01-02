@@ -103,7 +103,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.look.outputs.version }}
         run: |
-          gh issue list --author app/github-actions --json number --jq '.[].number' |
+          # Filtered here because `--author` searches, and the search doesn't find the bot's issues.
+          gh issue list --limit 200 --json number,author --jq '.[] | select(.author.login == "app/github-actions") | .number' |
             xargs -r -I{} gh issue close {} --comment "It works with Blood $VERSION."
 
   report:
