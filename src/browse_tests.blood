@@ -97,13 +97,15 @@ test "the picture fits any terminal, and the chosen day is always in sight" {
                 let place = Place { chosen: 20 }
                 for chosen in [20u64, 0, 10, 20, 9] {
                     place.chosen = chosen
-                    let lines = pen.browser(v, mut place, rows, true)
-                    assert lines.len() <= rows
-                    for line in lines { assert columns(line) <= width }
-                    assert chosen >= place.top && chosen < place.top + share(rows, 21).0
+                    for news in ["", "bledout 9.9.9 is out. To get it: bledout --update"] {
+                        let lines = pen.browser(v, mut place, rows, true, news)
+                        assert lines.len() <= rows
+                        for line in lines { assert columns(line) <= width }
+                        assert chosen >= place.top && chosen < place.top + share(rows, 21).0
+                    }
                 }
             }
-            for line in pen.farewell(v, 3) { assert columns(line) <= width }
+            for line in pen.farewell(v, 3, "") { assert columns(line) <= width }
         }
     }
 }
@@ -111,7 +113,7 @@ test "the picture fits any terminal, and the chosen day is always in sight" {
 test "the terminal keeps its own background, and its colors afterwards" {
     provide { Utc } {
         let v = look(Known { boots: week(), levels: [], now: NOON }, 80, false)
-        for line in (Pen { palette: palette(0, .All), color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30, false) {
+        for line in (Pen { palette: palette(0, .All), color: true, width: 80 }).browser(v, mut Place { chosen: 2 }, 30, false, "news") {
             assert !line.contains("[48;") && !line.contains(";48;")
             let codes = [c.clone() for c in line.split("\x1b[")]
             assert codes.len() == 1 || codes[codes.len() - 1].starts_with("0m")

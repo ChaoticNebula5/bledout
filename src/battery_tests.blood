@@ -162,7 +162,7 @@ test "the battery view only has days with levels" {
         let v = look(k, 80, true)
         assert v.days.len() == 2
         let pen = Pen { palette: palette(0, .All), color: false, width: 80 }
-        let lines = pen.browser(v, mut Place { chosen: 0 }, 24, true)
+        let lines = pen.browser(v, mut Place { chosen: 0 }, 24, true, "")
         assert lines[4].starts_with("Mon 02 Mar  ") && lines[4].contains("✖·····") && lines[4].ends_with("  ✖ 04:00 asleep")
         assert lines[4].contains("▆") && lines[4].contains("▄")
     }

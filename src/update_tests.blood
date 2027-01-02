@@ -63,3 +63,41 @@ test "only a yes is a yes" {
     for typed in ["y\n", "Y\n", " yes \n", "y"] { provide { Typing(typed) } { assert agreed("Sure?")? } }
     for typed in ["", "\n", "n\n", "no\n", "yellow\n", "\x1b[A\n"] { provide { Typing(typed) } { assert !agreed("Sure?")? } }
 }
+
+/// Nothing may ask GitHub here.
+layer Silent: Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } { assert program == "nothing"; Answer { text: "" } }
+}
+
+/// GitHub, answering at once.
+layer GitHub: Tools needs { std.sys.Fs } {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
+        let _ = try std.sys.write_text("${args[args.len - 1]}/newest", "$RELEASES/tag/v9.9.9\n")
+        Answer { text: "" }
+    }
+}
+
+test "news only for those who want it, and once a day" {
+    provide { std.sys.MemFs, Home } {
+        std.sys.Fs.make_dir_all("/me/.cache/bledout")?
+        std.sys.write_text("/me/.cache/bledout/newest", "$RELEASES/tag/v9.9.8\n")?
+        // Until someone says yes it doesn't even look.
+        provide { Afternoon, Silent } { assert news() == "" }
+        provide { Typing("n\n") } { offer()? }
+        assert wanted() == .Some(false)
+        provide { Afternoon, Silent } { assert news() == "" }
+        // Once there's an answer, there are no more questions.
+        provide { Typing("y\n") } { offer()? }
+        assert wanted() == .Some(false)
+        std.sys.Fs.remove("/me/.config/bledout/news")?
+        provide { Typing("y\n") } { offer()? }
+        assert wanted() == .Some(true)
+        // Asked just now, and then long ago.
+        provide { Utc, Silent } { assert news() == "bledout 9.9.8 is out. To get it: bledout --update" }
+        provide { Afternoon, GitHub } { assert news() == "bledout 9.9.9 is out. To get it: bledout --update" }
+        std.sys.write_text("/me/.cache/bledout/newest", "$RELEASES/tag/v$VERSION\n")?
+        provide { Utc, Silent } { assert news() == "" }
+        std.sys.write_text("/me/.cache/bledout/newest", "")?
+        provide { Utc, Silent } { assert news() == "" }
+    }
+}

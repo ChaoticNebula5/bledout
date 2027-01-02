@@ -125,7 +125,7 @@ fn run(o: Options) -> u8 needs {
 } fails { std.sys.IoError } {
     let known = if o.demo { made_up() } else { try { know()? } catch { NoLog { reason } => { std.sys.Stdio.eprintln(reason); return 1 } } }
     let screen = std.sys.Stdio.is_tty(1) && (std.sys.Env.var("TERM") ?? "dumb") != "dumb"
-    if !o.plain && screen && std.sys.Stdio.is_tty(0) { browse(known)?; return 0 }
+    if !o.plain && screen && std.sys.Stdio.is_tty(0) { browse(known, if o.demo { "" } else { news() })?; return 0 }
     let color = screen && !o.plain
     let pen = Pen { palette: palette(saved_theme(), colors()), color, width: if color { terminal_size().0 } else { 80 } }
     std.sys.Stdio.write_out(page(known, pen))?

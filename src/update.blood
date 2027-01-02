@@ -37,6 +37,36 @@ fn newest_version() -> Option<str> needs { Tools } {
     tagged("${answer.text}\n${answer.errors}")
 }
 
+/// Looks up the newest version in the background, for the next time, and leaves GitHub's answer in
+/// the file `newest` of a folder. Its date says when we last asked, even if nobody answered.
+const LATER: str = """
+    (
+        mkdir -p "$$2" && touch "$$2/newest" || exit
+        answer=$$($LOOKUP)
+        case $$answer in */releases/tag/v*) echo "$$answer" > "$$2/newest" ;; esac
+    ) > /dev/null 2>&1 < /dev/null &
+    """
+
+/// Whether to mention new versions, or `.None` if nobody has said yet.
+fn wanted() -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${settings()?}/news") ?? ""
+    match text.trim() { "yes" => .Some(true), "no" => .Some(false), _ => .None }
+}
+
+/// A line about a new version, if there is one and it's wanted. Asks GitHub once a day at most.
+fn news() -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, Tools } {
+    if wanted() != .Some(true) { return "" }
+    let .Some(folder) = own_folder("XDG_CACHE_HOME", ".cache") else { return "" }
+    let now = std.sys.Clock.wall().ns
+    let asked = match try std.sys.Fs.stat("$folder/newest") { .Ok(s) => s.modified.ns, .Err(_) => 0 }
+    // The clock may have been wrong, so a date in the future counts as old.
+    if asked > now || now - asked > DAY_SECONDS * 1_000_000_000 {
+        let _ = Tools.ask("sh", ["-c", LATER, "sh", "$RELEASES/latest", folder.clone()]) ?? Answer { text: "" }
+    }
+    let found = tagged(std.sys.Fs.read_text("$folder/newest") ?? "") ?? ""
+    if newer(found, VERSION) { "bledout $found is out. To get it: bledout --update" } else { "" }
+}
+
 /// What installed this bledout. `Curl` is the line for any distro, `Other` is probably `just install`.
 @derive(Copy, Eq, Show)
 enum Source { Dnf, Zypper, Apt, Pacman, Curl, Other }
@@ -79,23 +109,37 @@ fn agreed(question: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError
     match answer.trim() { "y" | "Y" | "yes" | "Yes" => true, _ => false }
 }
 
+/// Offers to mention new versions, until there's an answer.
+fn offer() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(folder) = settings() else { return }
+    if wanted() is .Some(_) { return }
+    let yes = agreed("\nShould bledout tell you about new versions? It then asks GitHub once a day.")?
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/news", if yes { "yes\n" } else { "no\n" })?
+}
+
 /// Gets the newest version, if it isn't this one.
-fn update() -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, Tools } fails { std.sys.IoError } {
+fn update() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, Tools } fails { std.sys.IoError } {
+    let asking = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
     let .Some(found) = newest_version() else {
         std.sys.Stdio.eprintln("GitHub didn't say what the newest version is. Are you online?")
         return 1
     }
     if !newer(found, VERSION) {
         std.sys.Stdio.write_out("You have the newest version, $VERSION.\n")?
+        if asking { offer()? }
         return 0
     }
     std.sys.Stdio.write_out("bledout $found is out, and you have $VERSION.")?
     let path = (try std.os.self_path()).ok() ?? ""
     let .Some(line) = source(path, std.sys.Fs.read_text("/etc/os-release") ?? "").line(found) else {
         std.sys.Stdio.write_out(" If you built it yourself, run this in its folder:\n\n  git pull && just install\n\nOtherwise, get it from $RELEASES\n")?
+        if asking { offer()? }
         return 0
     }
     std.sys.Stdio.write_out(" This installs it:\n\n  $line\n\n")?
-    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) || !agreed("Run it now?")? { return 0 }
-    if Tools.run(line) { 0 } else { 1 }
+    if !asking { return 0 }
+    let done = !agreed("Run it now?")? || Tools.run(line)
+    offer()?
+    if done { 0 } else { 1 }
 }

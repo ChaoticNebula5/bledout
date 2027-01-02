@@ -50,24 +50,27 @@ fn palette(theme: u64, colors: Colors) -> Palette {
     }
 }
 
-/// Where the chosen theme is kept: its name, in a file of its own.
-fn theme_folder() -> Option<str> needs { std.sys.Env } {
-    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-    if config.starts_with("/") { return .Some("$config/bledout") }
+/// The folder for our own files: in the one that `variable` names, or else in `usual` at home.
+fn own_folder(variable: str, usual: str) -> Option<str> needs { std.sys.Env } {
+    let chosen = std.sys.Env.var(variable) ?? ""
+    if chosen.starts_with("/") { return .Some("$chosen/bledout") }
     let home = std.sys.Env.var("HOME") ?? ""
-    if home.starts_with("/") { .Some("$home/.config/bledout") } else { .None }
+    if home.starts_with("/") { .Some("$home/$usual/bledout") } else { .None }
 }
+
+/// Where answers are kept, each in a file of its own: the theme, and whether to mention new versions.
+fn settings() -> Option<str> needs { std.sys.Env } { own_folder("XDG_CONFIG_HOME", ".config") }
 
 /// The theme chosen last time, or the first one.
 fn saved_theme() -> u64 needs { std.sys.Env, std.sys.Fs } {
-    let .Some(folder) = theme_folder() else { return 0 }
+    let .Some(folder) = settings() else { return 0 }
     let name = std.sys.Fs.read_text("$folder/theme") ?? ""
     for i in 0..THEMES.len { if THEMES[i].name == name.trim() { return i } }
     0
 }
 
 fn save_theme(theme: u64) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    let .Some(folder) = theme_folder() else { return }
+    let .Some(folder) = settings() else { return }
     std.sys.Fs.make_dir_all(folder)?
     std.sys.write_text("$folder/theme", "${THEMES[theme].name}\n")?
 }
