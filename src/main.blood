@@ -8,7 +8,7 @@ const VERSION: str = "0.1.0"
 struct Options { plain: bool = false, demo: bool = false }
 
 @derive(Copy, Eq, Show)
-enum Command { Show(Options), Help, Version }
+enum Command { Show(Options), Update, Help, Version }
 
 /// What the arguments ask for, or `.None` if they make no sense.
 fn command(args: [str]) -> Option<Command> {
@@ -17,6 +17,7 @@ fn command(args: [str]) -> Option<Command> {
         match a {
             "--plain" => o.plain = true,
             "--demo" => o.demo = true,
+            "--update" => return .Some(.Update),
             "-h" | "--help" => return .Some(.Help),
             "-V" | "--version" => return .Some(.Version),
             _ => return .None,
@@ -108,10 +109,11 @@ fn page(k: Known, pen: Pen) -> str needs { std.sys.Clock } {
 const USAGE: str = """
     Shows when your laptop was awake, asleep or off, and when and why it died.
 
-    Usage: bledout [--plain] [--demo]
+    Usage: bledout [--plain] [--demo] [--update]
 
       --plain    print the timeline without colors, to paste somewhere
       --demo     use made-up history instead of your own
+      --update   get the newest version
       --help     print this
       --version  print the version
 
@@ -135,6 +137,7 @@ pub fn main() -> u8 needs {
 } fails { std.sys.IoError } {
     match command(std.os.args()) {
         .Some(.Show(o)) => run(o)?,
+        .Some(.Update) => update()?,
         .Some(.Help) => { std.sys.Stdio.write_out("$USAGE\n")?; 0 },
         .Some(.Version) => { std.sys.Stdio.write_out("bledout $VERSION\n")?; 0 },
         .None => { std.sys.Stdio.eprintln(USAGE); 2 },

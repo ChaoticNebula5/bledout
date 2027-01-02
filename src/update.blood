@@ -1,0 +1,101 @@
+/// Finding out about a new version, and getting it the way this one was installed.
+namespace bledout
+
+const RELEASES: str = "https://github.com/ChaoticNebula5/bledout/releases"
+
+/// Asks for the address of the newest release without going there. Debian comes without curl.
+const LOOKUP: str = """
+    if command -v curl > /dev/null
+    then curl -sS --max-time 10 -o /dev/null -w '%{redirect_url}' "$$1"
+    else wget -S --spider --max-redirect=0 --timeout=10 --tries=1 "$$1"
+    fi
+    """
+
+/// The version in an address like ".../releases/tag/v0.2.0".
+fn tagged(text: str) -> Option<str> {
+    let rest = (try std.text.split_once(text, "/releases/tag/v")).ok()?.after
+    let found = ""
+    for c in rest.chars() { if c >= '0' && c <= '9' || c == '.' { found.push_char(c) } else { break } }
+    if found.is_empty() { .None } else { .Some(found) }
+}
+
+/// Whether version `a` is newer than `b`. Number by number, because 0.10.0 comes after 0.9.0.
+fn newer(a: str, b: str) -> bool {
+    let (left, right) = ([p.clone() for p in a.split(".")], [p.clone() for p in b.split(".")])
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() {
+        let (x, y) = (std.num.parse_u64(left[i]) ?? 0, std.num.parse_u64(right[i]) ?? 0)
+        if x != y { return x > y }
+    }
+    false
+}
+
+/// The newest version, or `.None` if GitHub can't be reached.
+fn newest_version() -> Option<str> needs { Tools } {
+    let answer = (try Tools.ask("sh", ["-c", LOOKUP, "sh", "$RELEASES/latest"])).ok()?
+    // curl prints the address, wget shows it among its messages.
+    tagged("${answer.text}\n${answer.errors}")
+}
+
+/// What installed this bledout. `Curl` is the line for any distro, `Other` is probably `just install`.
+@derive(Copy, Eq, Show)
+enum Source { Dnf, Zypper, Apt, Pacman, Curl, Other }
+
+/// Whether a package manager says that bledout is one of its packages.
+fn owned(program: str, args: [str]) -> bool needs { Tools } {
+    (try Tools.ask(program, args)) is .Ok(a) && a.text.starts_with("bledout")
+}
+
+/// What installed the program at `path`.
+fn source(path: str, distro: str) -> Source needs { Tools } {
+    if path == "/usr/local/bin/bledout" { return .Curl }
+    if path != "/usr/bin/bledout" { return .Other }
+    if owned("rpm", ["-q", "--queryformat", "%{NAME}", "-f", path.clone()]) { return if distro.contains("suse") { .Zypper } else { .Dnf } }
+    if owned("dpkg", ["-S", path.clone()]) { return .Apt }
+    if owned("pacman", ["-Qqo", path.clone()]) { return .Pacman }
+    .Other
+}
+
+/// The line that installs `version`, the same as in the README.
+fn Source.line(s: Source, version: str) -> Option<str> {
+    let file = "$RELEASES/download/v$version/bledout-$$(uname -m)"
+    match s {
+        .Dnf => .Some("sudo dnf install $file.rpm"),
+        .Zypper => .Some("sudo zypper install --allow-unsigned-rpm $file.rpm"),
+        .Apt => .Some("wget -O /tmp/bledout.deb $file.deb && sudo apt install /tmp/bledout.deb"),
+        .Pacman => .Some("curl -fLo /tmp/bledout.pkg.tar.zst $file.pkg.tar.zst && sudo pacman -U /tmp/bledout.pkg.tar.zst"),
+        // Linux won't let anything write into a program while it runs, but `install` replaces it.
+        .Curl => .Some("curl -fLo /tmp/bledout $file && sudo install -m 755 /tmp/bledout /usr/local/bin/bledout"),
+        .Other => .None,
+    }
+}
+
+/// Asks a question that only "y" or "yes" agrees to.
+fn agreed(question: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$question [y/N] ")?
+    let typed = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut typed)?
+    let answer = std.text.from_utf8_slice(typed.view_of()) ?? ""
+    match answer.trim() { "y" | "Y" | "yes" | "Yes" => true, _ => false }
+}
+
+/// Gets the newest version, if it isn't this one.
+fn update() -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, Tools } fails { std.sys.IoError } {
+    let .Some(found) = newest_version() else {
+        std.sys.Stdio.eprintln("GitHub didn't say what the newest version is. Are you online?")
+        return 1
+    }
+    if !newer(found, VERSION) {
+        std.sys.Stdio.write_out("You have the newest version, $VERSION.\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out("bledout $found is out, and you have $VERSION.")?
+    let path = (try std.os.self_path()).ok() ?? ""
+    let .Some(line) = source(path, std.sys.Fs.read_text("/etc/os-release") ?? "").line(found) else {
+        std.sys.Stdio.write_out(" If you built it yourself, run this in its folder:\n\n  git pull && just install\n\nOtherwise, get it from $RELEASES\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out(" This installs it:\n\n  $line\n\n")?
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) || !agreed("Run it now?")? { return 0 }
+    if Tools.run(line) { 0 } else { 1 }
+}

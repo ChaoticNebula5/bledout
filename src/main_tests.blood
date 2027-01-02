@@ -3,6 +3,7 @@ namespace bledout
 test "arguments" {
     assert command(["--help"]) == .Some(.Help)
     assert command(["-V"]) == .Some(.Version)
+    assert command(["--update"]) == .Some(.Update)
     assert command([]) == .Some(.Show(Options {}))
     assert command(["--demo", "--plain"]) == .Some(.Show(Options { plain: true, demo: true }))
     assert command(["--nope"]) == .None

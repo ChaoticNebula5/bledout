@@ -1,0 +1,65 @@
+/// Finding the newest version and the way to get it, on made-up systems.
+namespace bledout
+
+test "the version in GitHub's answer" {
+    assert tagged("https://github.com/ChaoticNebula5/bledout/releases/tag/v0.10.2") == .Some("0.10.2")
+    // wget's answer.
+    assert tagged("  HTTP/1.1 302 Found\n  Location: $RELEASES/tag/v0.2.0\n  Server: github.com\n") == .Some("0.2.0")
+    for nothing in ["", "<html>", RELEASES, "$RELEASES/tag/v", "$RELEASES/tag/nightly"] { assert tagged(nothing) == .None }
+}
+
+test "which version is newer" {
+    assert newer("0.2.0", "0.1.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.99")
+    assert !newer("0.1.0", "0.1.0") && !newer("0.1.0", "0.2.0") && !newer("0.9.9", "0.10.0")
+    assert !newer("", "0.1.0") && !newer("..", "0.1.0") && !newer("1", "0.1.0")
+}
+
+/// A system where `manager` is the package manager that knows bledout.
+layer System(manager: str): Tools {
+    fn ask(program: str, args: [str]) -> Answer fails { NoTool } {
+        assert args[args.len - 1] == "/usr/bin/bledout"
+        if program != manager && program != "rpm" { fail NoTool { name: program.clone() } }
+        if program != manager { return Answer { text: "file /usr/bin/bledout is not owned by any package\n" } }
+        Answer { text: if program == "dpkg" { "bledout: /usr/bin/bledout\n" } else { "bledout" } }
+    }
+}
+
+test "what installed it" {
+    let at = "/usr/bin/bledout"
+    provide { System("rpm") } {
+        assert source(at, "ID=fedora\n") == .Dnf
+        assert source(at, "ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n") == .Zypper
+        assert source("/usr/local/bin/bledout", "ID=fedora\n") == .Curl
+        assert source("/home/me/.local/bin/bledout", "ID=fedora\n") == .Other
+        assert source("", "") == .Other
+    }
+    provide { System("dpkg") } { assert source(at, "ID=debian\n") == .Apt }
+    provide { System("pacman") } { assert source(at, "ID=arch\n") == .Pacman }
+    provide { System("apk") } { assert source(at, "") == .Other }
+}
+
+test "the line that installs a version" {
+    assert Source.Dnf.line("0.2.0") == .Some("sudo dnf install https://github.com/ChaoticNebula5/bledout/releases/download/v0.2.0/bledout-$$(uname -m).rpm")
+    for s in [Source.Dnf, .Zypper, .Apt, .Pacman, .Curl] {
+        let line = s.line("0.2.0") ?? ""
+        assert line.contains("sudo ") && line.contains("/v0.2.0/bledout-$$(uname -m)")
+    }
+    assert Source.Other.line("0.2.0") == .None
+}
+
+/// Someone who types `typed`.
+layer Typing(typed: str): std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        into.push_str(typed)
+        typed.len()
+    }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { () }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { () }
+    fn eprintln(s: str) { () }
+    fn is_tty(fd: i32) -> bool { true }
+}
+
+test "only a yes is a yes" {
+    for typed in ["y\n", "Y\n", " yes \n", "y"] { provide { Typing(typed) } { assert agreed("Sure?")? } }
+    for typed in ["", "\n", "n\n", "no\n", "yellow\n", "\x1b[A\n"] { provide { Typing(typed) } { assert !agreed("Sure?")? } }
+}

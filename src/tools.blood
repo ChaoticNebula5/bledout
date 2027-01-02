@@ -10,6 +10,8 @@ struct NoTool { name: str }
 
 service Tools default SystemTools {
     fn ask(program: str, args: [str]) -> Answer fails { NoTool };
+    /// Runs a line of shell in front of the user, who can answer its questions, and says if it worked.
+    fn run(line: str) -> bool { false }
 }
 
 layer SystemTools: Tools needs { std.sys.Process } {
@@ -20,5 +22,12 @@ layer SystemTools: Tools needs { std.sys.Process } {
             std.sys.IoError { .. } => fail NoTool { name: program.clone() }
         }
         Answer { text: out.stdout.clone(), errors: out.stderr.clone() }
+    }
+    fn run(line: str) -> bool {
+        let words: Vec<std.bytes.Bytes> = [std.bytes.Bytes.from_vec(std.bytes.of_str(w)) for w in ["sh", "-c", line.clone()]]
+        let ended = try std.sys.run_raw_inherit(std.sys.RawCommand.new(move words), std.sys.SpawnOptions {
+            stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+        })
+        ended == .Ok(.Code { code: 0 })
     }
 }
